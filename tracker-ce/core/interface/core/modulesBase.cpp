@@ -56,6 +56,12 @@ void InputProcessor::clearAllButtons()
 
     memset((uint8_t*)buttons, 0, sizeof(strButtonObject) * buttonsToClear);
     memset((uint8_t*)(&buttons[interfaceButton43]), 0, sizeof(strButtonObject));
+#ifdef PLATFORM_SDL
+    // Preview / Undo / Redo sit above the Mini range; without this the Pattern handlers stay bound on every
+    // later page and corrupt the heap when pressed there
+    for (uint8_t i = interfaceButtonSdlPreview; i <= interfaceButtonSdlRedo && i < buttonsCount; i++)
+        memset((uint8_t*)(&buttons[i]), 0, sizeof(strButtonObject));
+#endif
 
     buttonsCleared = 1;
 }

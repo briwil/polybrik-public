@@ -231,6 +231,9 @@ void cInstrumentEditor::setSynthPatchEditorScreenFunct()
     ip->setPadsGlobal(functSynthPatchEditPads);
 #ifdef PLATFORM_SDL
     sdlActionList.setList(&kSynthPatchEditList);
+#ifdef PLATFORM_SDL
+    ip->setButtonObj(interfaceButtonSdlPreview, [](uint8_t state) { IE->synthCommonPreviewButtonFunct(state); });
+#endif
 #endif
 }
 

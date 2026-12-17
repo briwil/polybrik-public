@@ -81,6 +81,9 @@ void cInstrumentEditor::setSynthMacrosScreenFunct()
     ip->clearButton(interfaceButtonInsert);
 #ifdef PLATFORM_SDL
     sdlActionList.setList(&kSynthMacrosList);
+#ifdef PLATFORM_SDL
+    ip->setButtonObj(interfaceButtonSdlPreview, [](uint8_t state) { IE->synthCommonPreviewButtonFunct(state); });
+#endif
 #endif
 }
 
