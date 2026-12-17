@@ -108,8 +108,11 @@ static void on_param(void *v, int id, bool has, float value) { (void)v; (void)id
 
 static void render(void *voice, const PsynVoiceContext *ctx, float *l, float *r, float *const *aux, int naux)
 {
-	(void)r; (void)aux; (void)naux;
+	(void)aux; (void)naux;
 	Kick *k = voice;
+	/* PolyBrik does not clear the buffer before a synth renders, so write over it, never add to it */
+	memset(l, 0, g_host->block_size * sizeof(float));
+	memset(r, 0, g_host->block_size * sizeof(float));
 	if (!k->on) return;
 	console_bpm = (uint16_t)ctx->tempo;
 	sync_knobs(k);
@@ -126,7 +129,7 @@ static void render(void *voice, const PsynVoiceContext *ctx, float *l, float *r,
 			int s = blockBuf[0][i];
 			if (s > peak) peak = s;
 			if (-s > peak) peak = -s;
-			l[done + i] += s / 32768.0f;
+			l[done + i] = r[done + i] = s / 32768.0f;
 		}
 	}
 	k->quiet = peak < 8 ? k->quiet + 1 : 0;
