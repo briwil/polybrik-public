@@ -69,9 +69,21 @@ inline uint32_t fx8(double v) { return (uint32_t)(int32_t)llround(v * 256.0); }
 
 }   // namespace
 
+static EveEmu* s_eve = nullptr; // one chip per process
+
+void EveEmu::registerFont(int handle, uint32_t metricBlock, uint32_t glyphs)
+{
+    const uint8_t* block = s_eve ? s_eve->mem(metricBlock, 148) : nullptr;
+    if (!block) return;
+    FontDesc f = parseMetricBlock(block);
+    f.pointer = glyphs;
+    s_eve->fonts[handle & 31] = f;
+}
+
 EveEmu::EveEmu(Canvas& c)
     : canvas(c), ramG(EVE_RAM_G_SIZE, 0), ramDl(EVE_RAM_DL_SIZE, 0), ramDlFront(EVE_RAM_DL_SIZE, 0), ramCmd(EVE_RAM_CMD_SIZE, 0)
 {
+    s_eve = this;
 }
 
 // ---- memory ------------------------------------------------------------------
@@ -622,4 +634,9 @@ void EveEmu::rasterise(const uint32_t* words, size_t n, GfxState& st)
             default: break;   // TAG, STENCIL, MACRO, ...: never emitted, ignored
         }
     }
+}
+
+void sdlEveRegisterFont(int handle, uint32_t metricBlock, uint32_t glyphs)
+{
+    EveEmu::registerFont(handle, metricBlock, glyphs);
 }

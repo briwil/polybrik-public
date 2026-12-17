@@ -1,3 +1,7 @@
+#ifdef PLATFORM_SDL
+#include <stdint.h>
+void sdlEveRegisterFont(int handle, uint32_t metricBlock, uint32_t glyphs); // EveEmu.cpp
+#endif
 #include <string.h>
 
 #include "DisplayList.h"
@@ -368,6 +372,9 @@ void cDisplay::bindFonts()
         // start, so that a cell number is a character code.
         const int32_t source =
           fonts[i].source - firstCharacter * fonts[i].linestride * fonts[i].height;
+#ifdef PLATFORM_SDL
+        sdlEveRegisterFont(fonts[i].handle, fonts[i].address, fonts[i].source);
+#endif
         API_BITMAP_HANDLE(fonts[i].handle);
         API_BITMAP_SOURCE((uint32_t)source);
         API_BITMAP_LAYOUT_H(0, 0);

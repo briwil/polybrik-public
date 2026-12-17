@@ -51,6 +51,8 @@ public:
     void getImgProps(uint32_t& end, uint32_t& w, uint32_t& h);     // 3 LE32 at regCmdWrite-12..-4 in the ring
     // Direct RAM_DL swap (REG_DLSWAP): shows the list written so far, up to its DISPLAY word.
     void swapDisplayList();
+    // Font metrics for text drawn on this side (the legend); the firmware no longer sends CMD_SETFONT2.
+    static void registerFont(int handle, uint32_t metricBlock, uint32_t glyphs);
     bool takeFrame();                                   // true once after each CMD_SWAP
     bool collectingImage() const { return collectingJpeg; }
     std::chrono::steady_clock::time_point lastSwap() const { return lastSwapTime; }

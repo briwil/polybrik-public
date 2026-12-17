@@ -332,3 +332,11 @@ No `core/` file was edited for these. Both are handled in `platforms/sdl/CMakeLi
 
 - `invertValForList` is false on SDL, as on the Tracker+ (upstream: true on TRACKER_MINI). Every list the firmware edits with a value (play mode, filter type, synth model, saturation, recorder source and monitor, effect choice, file lists, step popups and the rest of the 28 read sites) now moves down on +1 and up on -1, for the page's value keys, the R4 list nudges and the jog wheel alike. Before, +1 moved up a list, so +1 on the first item did nothing.
 - Guard: `|| defined(PLATFORM_SDL)` on the existing `#ifndef TRACKER_MINI`.
+
+## Tracker CE 1.1.1 merge (knulli-1.1), all under PLATFORM_SDL
+- synth/source/synths/Synth.cpp: the .psyn RAM pool is page-aligned and mprotect'ed executable.
+- core/libs/NewDisplay/textBox.cpp: null text no longer segfaults (Config page).
+- core/libs/NewDisplay/display.cpp: info-viewer JPEG address; fonts registered with EveEmu (legend text).
+- core/interface/core/modulesBase.cpp: clearAllButtons also clears Preview / Undo / Redo (heap corruption).
+- core/interface/instrumentEditor/Synth*.cpp: Preview plays the synth.
+- core/interface/fileManager/*.cpp, fileTransfer.cpp: SamplePtr casts. PsynLoader.cpp: cache sync via __builtin___clear_cache.
