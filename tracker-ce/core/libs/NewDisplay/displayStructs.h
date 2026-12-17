@@ -236,4 +236,16 @@ uint8_t get_jpeg_size(uint8_t* data, int32_t data_size, uint16_t* width, uint16_
 
 typedef int8_t hControl; // cDisplayControl*
 
+const uint32_t controlsRamStartAddress = 150000;
+const uint32_t controlsRamAddressStep = 8192;
+#ifdef PLATFORM_SDL
+static_assert(controlsRamStartAddress + controlsCount * controlsRamAddressStep <= (1u << 20),
+              "control snapshots must fit the FT812's 1 MB RAM_G");
+// The emulator's RAM_G is 2 MB (EVE_RAM_G_SIZE in platforms/sdl/eve/EveEmu.h): the image viewer's
+// decoded picture sits above the control snapshots instead of on top of them.
+const uint32_t sdlRamGEnd = 2u << 20;
+const uint32_t sdlImageViewerJpegAddress = 1u << 20;
+static_assert(sdlImageViewerJpegAddress + 800 * 390 * 2 <= sdlRamGEnd, "an 800x390 RGB565 picture must fit");
+#endif
+
 #endif /* LIBS_NEWDISPLAY_DISPLAYSTRUCTS_H_ */

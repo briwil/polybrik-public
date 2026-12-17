@@ -60,32 +60,8 @@ static void sdlTextModel(char* o, size_t n)
 {
     int part = mtProject.values.lastUsedInstrument - SYNTH_INSTRUMENTS_START_IDX;
     uint8_t type = mtProject.values.synthPart[part].synthType;
-    snprintf(o, n, "%s", type < Synth::kSynthTypes.size() ? synthModelNames[type] : "");
+    snprintf(o, n, "%s", type < IE->getSynth()->getSynthTypes().size() ? IE->getSynth()->getInstrumentTypeName(type).c_str() : "");
 }
-static void sdlTextPatchName(char* o, size_t n)
-{
-    snprintf(o, n, "%s", IE->list2Data.length ? IE->patchListDataName[IE->patchListPosition] : "");
-}
-
-// Patch browser: Preview latches the screen5 test note (a list entry cannot be held); the browser
-// is left only through Cancel or Confirm, and both release the test notes.
-static bool sdlPreviewOn = false;
-static bool sdlPatchesListed() { return IE->list2Data.length != 0; }
-static void sdlPreviewToggle()
-{
-    sdlPreviewOn = !sdlPreviewOn;
-    functSynthListButton(interfaceButton4, sdlPreviewOn ? buttonPress : buttonRelease);
-}
-static void sdlNudgePatch(int16_t d)
-{
-    functSynthListEncoder(d);
-    if (sdlPreviewOn) // as changeSynthPatchListPos does for a held screen5
-    {
-        functSynthListButton(interfaceButton4, buttonRelease);
-        functSynthListButton(interfaceButton4, buttonPress);
-    }
-}
-static void sdlTextPreview(char* o, size_t n) { snprintf(o, n, sdlPreviewOn ? "On" : "Off"); }
 
 #define SDL_ACT(id, label, run, text2, enabled) { id, label, SdlActionEntry::Action, run, nullptr, text2, enabled }
 #define SDL_VAL(id, label, nudge, text2) { id, label, SdlActionEntry::Value, nullptr, nudge, text2, nullptr }
@@ -102,15 +78,6 @@ static const SdlActionEntry kSynthParamsEntries[] = {
 };
 static const SdlActionPage kSynthParamsPages[] = { { kSynthParamsEntries, 8 } };
 static const SdlActionListDef kSynthParamsList = { "synth_params", kSynthParamsPages, 1 };
-
-static const SdlActionEntry kSynthBrowserEntries[] = {
-    SDL_VAL("patch", "Patch", sdlNudgePatch, sdlTextPatchName),
-    SDL_ACT("preview", "Preview", sdlPreviewToggle, sdlTextPreview, sdlPatchesListed),
-    SDL_ACT("cancel", "Cancel", functSynthCancelLoad, nullptr, nullptr),
-    SDL_ACT("confirm", "Confirm", functSynthConfirmLoad, nullptr, sdlPatchesListed),
-};
-static const SdlActionPage kSynthBrowserPages[] = { { kSynthBrowserEntries, 4 } };
-static const SdlActionListDef kSynthBrowserList = { "synth_patch_browser", kSynthBrowserPages, 1 };
 
 #undef SDL_ACT
 #undef SDL_VAL

@@ -13,6 +13,9 @@ class NullDisplayDriver final : public DisplayDriver
     void setBrightness(int) override {}
     void setRotation(int) override {}
     void getImgProps(uint32_t& addr, uint32_t& width, uint32_t& height) override;
+    void writeDisplayList(uint32_t, const uint32_t*, uint32_t) override {}
+    void swapDisplayList() override {}
+    bool isDisplayListSwapPending() override { return false; }
     uint32_t getDisplayListOffset() override { return 0; }
     void IncCMDOffset(uint16_t) override {}
     void WriteData32(uint32_t) override {}
@@ -26,10 +29,7 @@ class NullDisplayDriver final : public DisplayDriver
     void readDataRAMG(uint8_t* imgData, uint32_t dataSize, uint32_t) override;
     void readBackDataRAMG(uint8_t* imgData, uint32_t dataSize, uint32_t) override;
     uint8_t sendString(const char* string, uint32_t length) override;
-    void writeDataToCMD(const uint8_t*, uint32_t) override {}
-    void initStreamDma(uint16_t, uint16_t, uint16_t, uint8_t*, uint32_t) override {}
-    bool updateStreamDma(bool) override { return true; } // same as IMX with no stream initialised
-    void stopStreamDma() override {}
+    void writeDataToCMD(const uint8_t*, uint32_t) override {} // same as IMX with no stream initialised
 };
 
 #endif

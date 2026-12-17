@@ -272,20 +272,6 @@ bool filterFileEntry(const DirEntry& fno, FileSystem::enListFileFilter filter, c
             }
             return strstr(lowCase, ".mod") != NULL || strstr(lowCase, ".it") != NULL;
         }
-        case FileSystem::enListFileFilter_game:
-        {
-            if (isMacMetaFile(fno))
-            {
-                return false;
-            }
-            char lowCase[256];
-            strcpy(lowCase, fno.fname);
-            for (char* c = lowCase; *c; c++)
-            {
-                *c = tolower((unsigned char)*c);
-            }
-            return strstr(lowCase, ".nes") != NULL;
-        }
     }
     return false;
 }
@@ -832,10 +818,7 @@ int FileSystemImpl::createFilesList(const char* path,
                                     char** list,
                                     uint8_t list_length,
                                     uint16_t max_used_memory,
-                                    enListFileFilter filter,
-                                    uint16_t skip_count,
-                                    uint16_t max_files_in_subdir,
-                                    enListFileFilter folderSizeFilter)
+                                    enListFileFilter filter)
 {
     std::string hostDir = resolve(path);
     DirReader dir;
@@ -878,12 +861,6 @@ int FileSystemImpl::createFilesList(const char* path,
         {
             continue;
         }
-        if (skip_count > 0)
-        {
-            skip_count--;
-            continue;
-        }
-
         uint16_t len = strlen(fno.fname);
         len += fno.isDir ? 2 : 1;
 
@@ -894,35 +871,6 @@ int FileSystemImpl::createFilesList(const char* path,
         {
             strcpy(list[n], "/");
             strcat(list[n], fno.fname);
-            int16_t files_count = countFilesInSubDirectory(hostDir, path, fno.fname, folderSizeFilter);
-
-            if (max_files_in_subdir != 0 && files_count > max_files_in_subdir)
-            {
-                uint16_t offset = 0;
-                len += 4 + 2 * 5;
-
-                while (files_count > 0 && n < list_length - 1)
-                {
-                    if (list[n] != nullptr)
-                    {
-                        delete[] list[n];
-                        memory_used -= len;
-                    }
-                    list[n] = new char[len];
-                    memory_used += len;
-                    snprintf(list[n],
-                             len,
-                             "/%s (%d-%d)",
-                             fno.fname,
-                             offset + 1,
-                             offset + max_files_in_subdir);
-                    files_count -= max_files_in_subdir;
-
-                    n++;
-                    offset += max_files_in_subdir;
-                }
-                n--;
-            }
         }
         else
         {

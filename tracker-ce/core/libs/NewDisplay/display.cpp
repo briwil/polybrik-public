@@ -146,7 +146,11 @@ const strBitmap bitmaps[displayBitmapsCount] = {
 #endif
 };
 
+#ifdef PLATFORM_SDL
+uint32_t InfoViewerJpegAddress = sdlImageViewerJpegAddress;
+#else
 uint32_t InfoViewerJpegAddress = 350000;
+#endif
 
 namespace
 {

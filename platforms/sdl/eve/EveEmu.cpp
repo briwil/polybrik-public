@@ -70,7 +70,7 @@ inline uint32_t fx8(double v) { return (uint32_t)(int32_t)llround(v * 256.0); }
 }   // namespace
 
 EveEmu::EveEmu(Canvas& c)
-    : canvas(c), ramG(EVE_RAM_G_SIZE, 0), ramDl(EVE_RAM_DL_SIZE, 0), ramCmd(EVE_RAM_CMD_SIZE, 0)
+    : canvas(c), ramG(EVE_RAM_G_SIZE, 0), ramDl(EVE_RAM_DL_SIZE, 0), ramDlFront(EVE_RAM_DL_SIZE, 0), ramCmd(EVE_RAM_CMD_SIZE, 0)
 {
 }
 
@@ -88,6 +88,30 @@ uint8_t* EveEmu::mem(uint32_t addr, uint32_t n)
         fprintf(stderr, "EveEmu: access outside RAM_G/RAM_DL/RAM_CMD at 0x%06x (%u bytes), ignored\n", addr, n);
     }
     return nullptr;
+}
+
+// The chip has two display-list memories: the firmware updates only what changed in the one that
+// is not on screen, so a swap has to exchange them.
+void EveEmu::present(uint32_t bytes)
+{
+                displayed.resize(bytes / 4);
+                memcpy(displayed.data(), ramDl.data(), bytes);
+                GfxState st;
+                rasterise(displayed.data(), displayed.size(), st);
+                frameReady = true;
+                lastSwapTime = std::chrono::steady_clock::now();
+                lastSwapSimUs = SimClock::us;
+    ramDl.swap(ramDlFront);
+}
+
+void EveEmu::swapDisplayList()
+{
+    uint32_t bytes = 0, w = 0;
+    for (; bytes + 4 <= EVE_RAM_DL_SIZE; bytes += 4) {
+        memcpy(&w, ramDl.data() + bytes, 4);
+        if (w == 0) { bytes += 4; break; }   // DISPLAY
+    }
+    present(bytes);
 }
 
 void EveEmu::memWrite(uint32_t addr, const uint8_t* p, uint32_t n)
@@ -230,16 +254,9 @@ void EveEmu::execFifo()
         const char* extra = nullptr;
         switch (w) {
             case CMD_DLSTART: dlLen = 0; break;   // scissor and colours are re-emitted by the firmware itself
-            case CMD_SWAP: {
-                displayed.resize(dlLen / 4);
-                memcpy(displayed.data(), ramDl.data(), dlLen);
-                GfxState st;
-                rasterise(displayed.data(), displayed.size(), st);
-                frameReady = true;
-                lastSwapTime = std::chrono::steady_clock::now();
-                lastSwapSimUs = SimClock::us;
+            case CMD_SWAP:
+                present(dlLen);
                 break;
-            }
             case CMD_APPEND: {
                 const uint32_t ptr = arg(1), num = arg(2);
                 const uint32_t n = std::min(num, EVE_RAM_DL_SIZE - dlLen);

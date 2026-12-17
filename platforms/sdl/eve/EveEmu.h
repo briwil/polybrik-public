@@ -49,6 +49,8 @@ public:
     void memRead(uint32_t addr, uint8_t* p, uint32_t n);
     void fontWrite(uint32_t addr, const uint8_t* p, uint32_t n);   // bytes 144..147 := LE32(addr+148)
     void getImgProps(uint32_t& end, uint32_t& w, uint32_t& h);     // 3 LE32 at regCmdWrite-12..-4 in the ring
+    // Direct RAM_DL swap (REG_DLSWAP): shows the list written so far, up to its DISPLAY word.
+    void swapDisplayList();
     bool takeFrame();                                   // true once after each CMD_SWAP
     bool collectingImage() const { return collectingJpeg; }
     std::chrono::steady_clock::time_point lastSwap() const { return lastSwapTime; }
@@ -60,6 +62,7 @@ public:
 
 private:
     void execFifo();
+    void present(uint32_t bytes);
     uint32_t ring32(uint32_t off) const;
     void ringWrite32(uint32_t off, uint32_t v);
     std::string ringString(uint32_t off, uint32_t& paddedBytes) const;
@@ -76,7 +79,7 @@ private:
     void dumpCmd(uint32_t id, uint32_t used, const char* extra);
 
     Canvas& canvas;
-    std::vector<uint8_t> ramG, ramDl, ramCmd;
+    std::vector<uint8_t> ramG, ramDl, ramDlFront, ramCmd;
     uint32_t cmdRead = 0, cmdWrite = 0, dlLen = 0, burstBase = 0, burstLen = 0;
     BitmapDesc handles[32]{};                           // persists across DLSTART (fonts set once at boot)
     FontDesc fonts[32]{};                               // metric blocks from CMD_SETFONT2

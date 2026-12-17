@@ -96,8 +96,8 @@ target_compile_definitions(tracker_core PUBLIC
     LAYOUT_US_ENGLISH
     FW_EDITION_NAME="CE"
     FW_VER_MAJOR=1
-    FW_VER_MINOR=0
-    FW_VER_PATCH=0
+    FW_VER_MINOR=1
+    FW_VER_PATCH=1
     FW_VER_BETA=255
 )
 if(POLYBRIK_T32)
@@ -153,11 +153,9 @@ file(GLOB SDL_PLATFORM_SOURCES CONFIGURE_DEPENDS
 )
 list(FILTER SDL_PLATFORM_SOURCES EXCLUDE REGEX "/linkcheck\\.cpp$")
 if(POLYBRIK_T32)
-    # T32: the io/raw framebuffer presenter replaces SdlDisplayOut; fmt's format.cc is linked as an
-    # object ahead of the archives so their own newlib-built format.o (_impure_ptr, __errno) is never
-    # extracted.
+    # T32: the io/raw framebuffer presenter replaces SdlDisplayOut.
     file(GLOB T32_PLATFORM_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/io/raw/*.cpp")
-    list(APPEND SDL_PLATFORM_SOURCES ${T32_PLATFORM_SOURCES} "${POLYUTIL_DIR}/3rdparty/fmt/format.cc")
+    list(APPEND SDL_PLATFORM_SOURCES ${T32_PLATFORM_SOURCES})
     # Static SDL2 and alsa-lib from platforms/sdl/t32/deps.sh.
     add_library(SDL2::SDL2 STATIC IMPORTED)
     set_target_properties(SDL2::SDL2 PROPERTIES
@@ -165,10 +163,20 @@ if(POLYBRIK_T32)
         INTERFACE_INCLUDE_DIRECTORIES "${T32_DEPS}/prefix/include/SDL2"
         INTERFACE_COMPILE_DEFINITIONS "_REENTRANT"
         INTERFACE_LINK_LIBRARIES "${T32_DEPS}/prefix/lib/libasound.a;m;rt;pthread;dl")   # dl: SDL_dynapi and pthread_setname_np lookup, unused unless SDL_DYNAMIC_API is set
-    add_library(PolySynth STATIC IMPORTED)
-    set_target_properties(PolySynth PROPERTIES IMPORTED_LOCATION "${POLYSYNTH_DIR}/lib/libPolySynth.a")
-    add_library(PolyDSP STATIC IMPORTED)
-    set_target_properties(PolyDSP PROPERTIES IMPORTED_LOCATION "${POLYSYNTH_DIR}/lib/libPolyDSP.a")
+    # The synth engine is built from source (tracker-ce/synth), with the source set of synth/makefile.
+    file(GLOB_RECURSE SYNTH_SOURCES CONFIGURE_DEPENDS
+        "${POLYSYNTH_DIR}/source/*.cpp" "${POLYSYNTH_DIR}/source/*.c" "${POLYSYNTH_DIR}/config/*.cpp"
+        "${POLYUTIL_DIR}/3rdparty/fmt/*.cc" "${POLYUTIL_DIR}/3rdparty/nanopb/*.c")
+    add_library(PolySynth STATIC ${SYNTH_SOURCES} "${POLYUTIL_DIR}/source/AudioCS.cpp")
+    target_include_directories(PolySynth PRIVATE
+        "${POLYSYNTH_DIR}/include" "${POLYSYNTH_DIR}/config" "${POLYSYNTH_DIR}/source" "${POLYSYNTH_DIR}"
+        "${TCE_ROOT}/synth-plugin-sdk/include" "${POLYUTIL_DIR}/include" "${POLYUTIL_DIR}/3rdparty"
+        "${POLYUTIL_DIR}/3rdparty/nanopb")
+    target_compile_definitions(PolySynth PRIVATE PLATFORM_SDL PRODUCT_TRACKER_PLUS "FMT_STATIC_THOUSANDS_SEPARATOR=','")
+    target_compile_options(PolySynth PRIVATE -O2 -ffunction-sections -fdata-sections -fno-common
+        -fsingle-precision-constant -ffast-math
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstdint>"
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions> $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
 elseif(TG5040_SYSROOT)
     # The sysroot ships sdl2.pc but no SDL2Config.cmake: the imported target is spelled out here.
     # The device loads its own libSDL2-2.0.so.0 (same SONAME); --allow-shlib-undefined because the
@@ -196,13 +204,11 @@ target_compile_definitions(tracker-sdl PRIVATE GIT_HASH="${TRACKER_SDL_GIT_HASH}
 target_compile_options(tracker-sdl PRIVATE
     ${TCE_COMMON_FLAGS} -fno-rtti -fno-exceptions -Werror=return-type)
 if(POLYBRIK_T32)
-    # RESCAN group: the archives call back into core (registry.cpp's registerInstrumentTypes).
-    # --no-warn-mismatch: the archives are tagged M-profile; -z noexecstack: they
-    # carry no .note.GNU-stack.
+    # RESCAN group: the synth calls back into core (registry.cpp's registerInstrumentTypes).
     target_compile_definitions(tracker-sdl PRIVATE POLYBRIK_FBDEV POLYBRIK_T32)
-    target_link_libraries(tracker-sdl PRIVATE "$<LINK_GROUP:RESCAN,tracker_core,PolySynth,PolyDSP>"
+    target_link_libraries(tracker-sdl PRIVATE "$<LINK_GROUP:RESCAN,tracker_core,PolySynth>"
         SDL2::SDL2 Threads::Threads)
-    target_link_options(tracker-sdl PRIVATE -Wl,--no-warn-mismatch -Wl,-z,noexecstack -Wl,--gc-sections)
+    target_link_options(tracker-sdl PRIVATE -Wl,-z,noexecstack -Wl,--gc-sections)
 else()
     target_link_libraries(tracker-sdl PRIVATE tracker_core SDL2::SDL2 Threads::Threads)
 endif()
