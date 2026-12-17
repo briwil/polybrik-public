@@ -78,6 +78,13 @@ extern const size_t kBrickDeviceCount;
 const BrickBinding* brickBinding(const char* input, size_t len);
 const BrickBinding* brickBinding(const char* input);
 const BrickDevice* brickDevice(const char* name);
+// Optional buttons.cfg overrides for the "knulli" device: key=value lines
+// (south/east/north/west/l1/r1/l2/r2/select/start/menu/f1/f2, aliases b/a/x/y,
+// plus dpad_x/dpad_y axis indices; value = raw SDL button index, or axisN).
+// Searched in sdDir, then
+// next to the binary (argv0 dir), then the working directory. Missing file =
+// compiled-in defaults. Returns number of overrides applied.
+int loadButtonsCfg(const char* sdDir, const char* argv0);
 // Source of a physical id on a device, nullptr when the device lacks it (l3/r3 on "brick").
 const JoySource* joySource(const BrickDevice& dev, const char* input);
 

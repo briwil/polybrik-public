@@ -3,7 +3,11 @@
 #include "core/interfaceDefs.h"
 
 #include <SDL_joystick.h>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace InputMap
 {
@@ -182,11 +186,119 @@ static const JoySource kBrickProSources[] = {
     { "wheel_x", JoyKind::Wheel, 3, 0 },
     { "wheel_y", JoyKind::Wheel, 4, 0 },
 };
+
+// Knulli plain Brick: evdev codes differ from NextUI (verified on hardware Dec 16, 2026:
+// south 304, east 305, north 307, west 308, L1 310, R1 311, L2 312, R2 313, select 314,
+// start 315, menu 316, F1 317, F2 318; L2/R2 are buttons, not axes).
+// D-pad is ABS_X/ABS_Y (axes 0/1, -32767/0/32767), not a hat; hat entries kept as fallback.
+static JoySource kKnulliSources[] = {  // mutable: buttons.cfg overrides
+    { "dpad_up", JoyKind::Hat, 0, SDL_HAT_UP },
+    { "dpad_down", JoyKind::Hat, 0, SDL_HAT_DOWN },
+    { "dpad_left", JoyKind::Hat, 0, SDL_HAT_LEFT },
+    { "dpad_right", JoyKind::Hat, 0, SDL_HAT_RIGHT },
+    { "dpad_up", JoyKind::AxisNeg, 1, 0 },
+    { "dpad_down", JoyKind::Axis, 1, 0 },
+    { "dpad_left", JoyKind::AxisNeg, 0, 0 },
+    { "dpad_right", JoyKind::Axis, 0, 0 },
+    { "south", JoyKind::Button, 0, 0 },
+    { "east", JoyKind::Button, 1, 0 },
+    { "north", JoyKind::Button, 2, 0 },
+    { "west", JoyKind::Button, 3, 0 },
+    { "l1", JoyKind::Button, 4, 0 },
+    { "r1", JoyKind::Button, 5, 0 },
+    { "l2", JoyKind::Button, 6, 0 },
+    { "r2", JoyKind::Button, 7, 0 },
+    { "select", JoyKind::Button, 8, 0 },
+    { "start", JoyKind::Button, 9, 0 },
+    { "menu", JoyKind::Button, 10, 0 },
+    { "f1", JoyKind::Button, 11, 0 },
+    { "f2", JoyKind::Button, 12, 0 },
+};
 const BrickDevice kBrickDevices[] = {
     { "brick", kBrickSources, sizeof(kBrickSources) / sizeof(kBrickSources[0]) },
     { "brickpro", kBrickProSources, sizeof(kBrickProSources) / sizeof(kBrickProSources[0]) },
+    { "knulli", kKnulliSources, sizeof(kKnulliSources) / sizeof(kKnulliSources[0]) },
 };
 const size_t kBrickDeviceCount = sizeof(kBrickDevices) / sizeof(kBrickDevices[0]);
+
+int loadButtonsCfg(const char* sdDir, const char* argv0)
+{
+    std::string paths[3];
+    if (sdDir && *sdDir) paths[0] = std::string(sdDir) + "/buttons.cfg";
+    if (argv0) {
+        const char* slash = strrchr(argv0, '/');
+        if (slash) paths[1] = std::string(argv0, (size_t)(slash - argv0 + 1)) + "buttons.cfg";
+    }
+    paths[2] = "buttons.cfg";
+    FILE* f = nullptr;
+    std::string used;
+    for (auto& path : paths) {
+        if (path.empty() || path == used) continue;
+        f = fopen(path.c_str(), "r");
+        if (f) { used = path; break; }
+    }
+    if (!f) return 0;
+    static const struct { const char* alias; const char* input; } kAliases[] = {
+        { "b", "south" }, { "a", "east" }, { "x", "north" }, { "y", "west" },
+    };
+    int applied = 0;
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        char* hash = strchr(line, '#');
+        if (hash) *hash = 0;
+        char* eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        auto trim = [](char* b) {
+            while (*b && isspace((unsigned char)*b)) b++;
+            char* e = b + strlen(b);
+            while (e > b && isspace((unsigned char)e[-1])) *--e = 0;
+            return b;
+        };
+        char* key = trim(line);
+        char* val = trim(eq + 1);
+        for (char* c = key; *c; c++) *c = (char)tolower((unsigned char)*c);
+        const char* input = key;
+        for (auto& al : kAliases)
+            if (!strcmp(key, al.alias)) input = al.input;
+        JoyKind kind = JoyKind::Button;
+        const char* num = val;
+        if (!strncmp(val, "axis", 4)) { kind = JoyKind::Axis; num = val + 4; }
+        else if (!strncmp(val, "button", 6)) num = val + 6;
+        char* end = nullptr;
+        long idx = strtol(num, &end, 10);
+        if (end == num || idx < 0 || idx > 63) {
+            fprintf(stderr, "buttons.cfg: bad value '%s' for %s, ignored\n", val, key);
+            continue;
+        }
+        if (!strcmp(key, "dpad_x") || !strcmp(key, "dpad_y")) {
+            const char* neg = !strcmp(key, "dpad_x") ? "dpad_left" : "dpad_up";
+            const char* pos = !strcmp(key, "dpad_x") ? "dpad_right" : "dpad_down";
+            for (auto& src : kKnulliSources)
+                if ((!strcmp(src.input, neg) || !strcmp(src.input, pos)) &&
+                    (src.kind == JoyKind::Axis || src.kind == JoyKind::AxisNeg))
+                    src.index = (uint8_t)idx;
+            applied++;
+            fprintf(stderr, "buttons.cfg: %s = axis%ld\n", key, idx);
+            continue;
+        }
+        bool found = false;
+        for (auto& src : kKnulliSources) {
+            if (!strcmp(src.input, input) && src.kind != JoyKind::Hat &&
+                strncmp(src.input, "dpad_", 5)) {
+                src.kind = kind;
+                src.index = (uint8_t)idx;
+                found = true;
+                applied++;
+                fprintf(stderr, "buttons.cfg: %s = %s%ld\n", input, kind == JoyKind::Axis ? "axis" : "button", idx);
+            }
+        }
+        if (!found) fprintf(stderr, "buttons.cfg: unknown key '%s', ignored\n", key);
+    }
+    fclose(f);
+    fprintf(stderr, "buttons.cfg: %d override(s) from %s\n", applied, used.c_str());
+    return applied;
+}
 
 const BrickBinding* brickBinding(const char* input, size_t len)
 {

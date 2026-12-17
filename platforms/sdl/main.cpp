@@ -275,6 +275,7 @@ int main(int argc, char** argv)
     input.setPotCallback(onPotChange); // Pro right stick jog wheel, as the IMX encoder (hardware.cpp:120)
     if (opt.keys && !input.addScript(opt.keys))
         usage(argv[0]);
+    InputMap::loadButtonsCfg(opt.sd, argv[0]);  // optional buttons.cfg overrides (knulli map)
     const char* dev = deviceName(opt);
     if (!input.setDevice(dev))
         usage(argv[0]);

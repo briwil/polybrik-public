@@ -63,8 +63,10 @@ bool SdlInput::setDevice(const char* name)
 void SdlInput::updatePower(uint32_t nowMs)
 {
     bool held = escDown || chordDown;
-    if (held && !powerHeld)
+    if (held && !powerHeld) {
         powerDownMs = nowMs;
+        fprintf(stderr, "power: hold started at %u ms\n", nowMs);
+    }
     // PowerControl.cpp: callback(1) when the button goes down, callback(0) when it comes up.
     if (!held && powerSent)
     {
@@ -99,6 +101,8 @@ void SdlInput::onPhysical(const char* input, bool down, uint32_t nowMs)
     }
     else if (row == selRow || row == staRow)
     {
+        fprintf(stderr, "input: %s %s at %u ms (select=%d start=%d)\n", b->input,
+                down ? "down" : "up", nowMs, (int)physDown[selRow], (int)physDown[staRow]);
         // Power chord: hold the press back kChordDelayMs so the
         // chord never reaches the firmware as Rec and Play. A key the firmware already saw
         // (held longer than the delay before the other joined) is released normally.
@@ -112,6 +116,8 @@ void SdlInput::onPhysical(const char* input, bool down, uint32_t nowMs)
         else
             deliver(row, false);
         chordDown = physDown[selRow] && physDown[staRow];
+        if (chordDown)
+            fprintf(stderr, "input: select+start chord down at %u ms, hold ~2s to quit\n", nowMs);
         updatePower(nowMs);
     }
     else
@@ -166,8 +172,12 @@ void SdlInput::joyEvent(const SDL_Event& e, uint32_t nowMs)
             else if (s.kind == JoyKind::Axis || s.kind == JoyKind::AxisNeg)
             {
                 // Stick direction with hysteresis: one clean press / release per push.
+                // D-pad axes (Knulli) are digital -32767/0/32767: tighter thresholds.
                 const int m = s.kind == JoyKind::Axis ? v : -v;
-                onPhysical(s.input, isDown(s.input) ? m >= InputMap::kStickOff : m > InputMap::kStickOn, nowMs);
+                const bool dpad = !strncmp(s.input, "dpad_", 5);
+                const int on = dpad ? 16000 : InputMap::kStickOn;
+                const int off = dpad ? 8000 : InputMap::kStickOff;
+                onPhysical(s.input, isDown(s.input) ? m >= off : m > on, nowMs);
             }
         }
     }
