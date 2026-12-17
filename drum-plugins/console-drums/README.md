@@ -1,6 +1,6 @@
 # Console Drums (.psyn)
 
-Drum synth plugin for PolyBrik / Tracker CE. So far: the kick only.
+Drum synth plugin for PolyBrik / Tracker CE. So far: kick and snare. A D note (any octave) plays the snare, every other note the kick.
 
 The sound engine (`lxr/`, GPL-3.0, see `lxr/LICENSE` and `lxr/NOTICE.md`), `shim/`,
 `console_drums.c` and `mod_targets.c` are copied from
