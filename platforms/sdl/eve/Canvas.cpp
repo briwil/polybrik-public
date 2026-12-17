@@ -175,6 +175,11 @@ static inline void bitmapRun(uint32_t* dst, const uint8_t* row, int sx0, int n, 
 
 void Canvas::bitmap(const BitmapDesc& bm, const uint8_t* mem, int x, int y, const Transform& t, const Paint& p)
 {
+    // A row holds only stride bytes. BITMAP_SIZE stays with the font handle after vertical text widens it
+    // (cLabel, controlStyleVerticalText), and reading past the row would draw the next row's pixels.
+    const int bpp = bm.format == BM_L1 ? 1 : bm.format == BM_L2 ? 2 : bm.format == BM_L4 ? 4
+                  : bm.format == BM_RGB565 ? 16 : 8;
+    const int width = std::min<int>(bm.width, bm.stride * 8 / bpp);
     int bx0 = x, by0 = y, bx1 = x + bm.width, by1 = y + bm.height;
     if (!clipBox(p.clip, bx0, by0, bx1, by1)) return;
     const int f[4] = { blendFactor(p.srcF, p.a), blendFactor(p.dstF, p.a), blendFactor(p.srcF, 0), blendFactor(p.dstF, 0) };
@@ -184,7 +189,7 @@ void Canvas::bitmap(const BitmapDesc& bm, const uint8_t* mem, int x, int y, cons
         for (int py = by0; py < by1; py++) {
             const uint8_t* row = mem + (size_t)(py - y) * bm.stride;
             uint32_t* dst = &buf[(size_t)py * W + bx0];
-            const int sx0 = bx0 - x, n = bx1 - bx0;
+            const int sx0 = bx0 - x, n = std::min(bx1, x + width) - bx0;
             switch (bm.format) {
                 case BM_L1: bitmapRun<BM_L1>(dst, row, sx0, n, p, f); break;
                 case BM_L2: bitmapRun<BM_L2>(dst, row, sx0, n, p, f); break;
@@ -202,7 +207,7 @@ void Canvas::bitmap(const BitmapDesc& bm, const uint8_t* mem, int x, int y, cons
             float dx = px - x + 0.5f, dy = py - y + 0.5f;
             int sx = (int)std::floor((t.a * dx + t.b * dy + t.c) / 256.f);
             int sy = (int)std::floor((t.d * dx + t.e * dy + t.f) / 256.f);
-            if (sx < 0 || sy < 0 || sx >= bm.width || sy >= bm.height) continue;   // BORDER wrap
+            if (sx < 0 || sy < 0 || sx >= width || sy >= bm.height) continue;   // BORDER wrap
             uint32_t rgb = p.rgb;
             int lum = 255;
             if (!bitmapTexel(bm.format, mem + (size_t)sy * bm.stride, sx, rgb, lum)) continue;
