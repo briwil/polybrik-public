@@ -33,6 +33,13 @@ void SdlInput::deliver(size_t row, bool down)
             physPasteShift[row] = false;
             return;
         }
+        if (!strcmp(target, InputMap::kLegendId))
+        {
+            legendToggle = true;   // platform action
+            physLatched[row] = -1;
+            physPasteShift[row] = false;
+            return;
+        }
         bool paste = !strcmp(target, InputMap::kPasteId);
         int idx = InputMap::miniIndex(paste ? "copy" : target); // -1 for ""
         physLatched[row] = (int8_t)idx;

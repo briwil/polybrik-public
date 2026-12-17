@@ -123,8 +123,9 @@ void FbdevDisplayOut::present(const Canvas& canvas)
     const bool direct = identity && roff == 16 && goff == 8 && boff == 0 && toff == 24;
     const uint32_t* src = canvas.pixels();
     // Unscaled: the canvas sits directly on top of the strip; stretched: at the top.
-    const bool stripFits = !strip.empty() && stripW <= xres && stripH <= yres;
-    const int wantY = unscaled ? std::max(0, (stripFits ? yres - stripH : yres) - canvasH) : 0;
+    const bool stripFits = !legendHidden && !strip.empty() && stripW <= xres && stripH <= yres;
+    const int wantY = !unscaled ? 0 : legendHidden ? std::max(0, (yres - canvasH) / 2)
+                                                   : std::max(0, (stripFits ? yres - stripH : yres) - canvasH);
     if (wantY != canvasY)
     {
         canvasY = wantY;
@@ -201,10 +202,17 @@ void FbdevDisplayOut::present(const Canvas& canvas)
 void FbdevDisplayOut::setUnscaled(bool u)
 {
     unscaled = u;
-    canvasH = unscaled ? 480 : xres * 3 / 5;   // 800x480 keeps its aspect: 1024 -> 614
+    // 800x480 keeps its aspect (1024 -> 614); without the legend it takes the whole height
+    canvasH = unscaled ? 480 : legendHidden ? yres : xres * 3 / 5;
     if (canvasH > yres) canvasH = yres;
     xlut.clear();        // rebuilt for the new mode on the next present
     stripDirty = true;   // the rows around the canvas change
+}
+
+void FbdevDisplayOut::setLegendHidden(bool h)
+{
+    legendHidden = h;
+    setUnscaled(unscaled);
 }
 
 void FbdevDisplayOut::presentStrip(const uint32_t* pixels, int w, int h)

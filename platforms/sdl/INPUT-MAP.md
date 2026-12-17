@@ -26,7 +26,7 @@ Plain Brick names; Brick Pro differences in the notes column. SDL names are posi
 | R2 | a5 | plus10 | Insert | Shift + Insert is Home (Y + L4 + R2) |
 | R1 | b5 | plus1 | Preview | patch 28 key on the Pattern page |
 | B (south) | b0 | Enter | Redo | patch 28 key on the Pattern page |
-| A (east) | b1 | column key | | |
+| A (east) | b1 | column key | Legend strip off / on | platform; off: the picture fills the screen height, remembered |
 | Y (west) | b2 | Shift | Shift | |
 | X (north) | b3 | Delete | Undo | patch 28 key on the Pattern page |
 | Start | b7 | Play | Play | |
@@ -39,7 +39,7 @@ Plain Brick names; Brick Pro differences in the notes column. SDL names are posi
 | Left stick (Pro) | a0 / a1 | Left Note, Right Instr, Up FX1, Down FX2 | | press at 20000, release at 12000 (`kStickOn` / `kStickOff`) |
 | Right stick (Pro) | a3 / a4 | jog wheel | | angle outside `kWheelRadius` 16000, 12 detents per turn, each sends `Interface::potChange(0, +1 / -1)` |
 
-L4 + A is spare. Fn bindings follow the firmware's defaults (Config, Fn buttons binding, in the 32-bit app). Desktop keyboard map: `kDesktopKeys` in `InputMap.cpp` (Tab list, Z / Y undo / redo on the Pattern page; `--keys` takes `pad.<input>` ids and the Mini ids `list`, `mod`, `preview`, `undo`, `redo`).
+Fn bindings follow the firmware's defaults (Config, Fn buttons binding, in the 32-bit app). Desktop keyboard map: `kDesktopKeys` in `InputMap.cpp` (Tab list, Z / Y undo / redo on the Pattern page; `--keys` takes `pad.<input>` ids and the Mini ids `list`, `mod`, `preview`, `undo`, `redo`).
 
 ## Legend strip (`io/Legend` v3)
 Row 0: four shoulder cells (-1, -10, +10, +1; copy, paste, insert, preview while L4 is held). Row 1: one cell per other key, the held modifier's cell amber and the others showing that shortcut. Row 2: the page name (core patch 21) plus a hint; with the list up, the list hint. The screen keys row above the strip shows the page's list cells tinted dark while the list is closed.

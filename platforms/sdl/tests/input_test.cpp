@@ -116,7 +116,7 @@ int main()
         const BrickBinding* b = InputMap::brickBinding(id);
         assert(b && !strcmp(b->input, id));
         assert(!b->base[0] || InputMap::miniIndex(b->base) >= 0);
-        assert(!b->mod[0] || !strcmp(b->mod, InputMap::kPasteId) || !strcmp(b->mod, InputMap::kScaleId) || InputMap::miniIndex(b->mod) >= 0);
+        assert(!b->mod[0] || !strcmp(b->mod, InputMap::kPasteId) || !strcmp(b->mod, InputMap::kScaleId) || !strcmp(b->mod, InputMap::kLegendId) || InputMap::miniIndex(b->mod) >= 0);
     }
     assert(!InputMap::brickBinding("nope") && InputMap::brickBinding("southx", 5));
     assert(!strcmp(InputMap::brickBinding(InputMap::kModInput)->base, "mod"));

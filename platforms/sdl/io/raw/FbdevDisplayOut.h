@@ -21,6 +21,7 @@ public:
     void setBlank(bool blank) override;
     void presentStrip(const uint32_t* pixels, int w, int h) override;
     void setUnscaled(bool unscaled) override;
+    void setLegendHidden(bool hidden) override;
 
     // One canvas pixel (0xAARRGGBB) through the brightness LUT into the framebuffer layout.
     static uint32_t pack(uint32_t argb, const uint8_t lut[256], int roff, int goff, int boff, int toff);
@@ -39,6 +40,7 @@ private:
     int canvasH = 0;        // scaled canvas height (614 on 1024x768; 480 unscaled)
     int canvasY = 0;        // top row of the canvas: 0 stretched; unscaled, directly above the strip
     bool unscaled = false;
+    bool legendHidden = false;
     std::vector<int> xlut;  // destination x -> canvas x
     std::vector<SharpTap> xtap, ytap;   // stretched mode
     std::vector<uint32_t> rowA, rowB;   // two widened source rows

@@ -15,6 +15,7 @@ public:
     void setBrightness(int v) override;
     void setBlank(bool blank) override;
     void setUnscaled(bool unscaled) override;
+    void setLegendHidden(bool hidden) override;
     // scale 0 only: the 1024x154 strip under the canvas. Ignored at scale 1 and for other sizes.
     void presentStrip(const uint32_t* pixels, int w, int h) override;
 
@@ -22,6 +23,8 @@ private:
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* texture = nullptr;
+    bool legendHidden = false;
+    bool isUnscaled = false;
     SDL_Texture* strip = nullptr;   // scale 0 only
     bool hasStrip = false;
     SDL_Rect dst;

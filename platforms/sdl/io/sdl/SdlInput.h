@@ -31,6 +31,12 @@ class SdlInput
     // runScript false holds the --keys script (main's --from-ready gate); its clock starts at the first true call.
     void pump(uint32_t nowMs, bool runScript = true);
     bool quitRequested() const { return quit; }
+    bool takeLegendToggle()   // L4 + A since the last call
+    {
+        bool r = legendToggle;
+        legendToggle = false;
+        return r;
+    }
     bool takeScaleToggle()   // L4 + Menu since the last call
     {
         bool r = scaleToggle;
@@ -89,6 +95,7 @@ class SdlInput
     bool quit = false;
     bool screenshot = false;
     bool scaleToggle = false;
+    bool legendToggle = false;
     int8_t latched[SDL_NUM_SCANCODES]; // Mini index while the key is held, -1 otherwise
     bool escDown = false;
     bool chordDown = false; // select + start

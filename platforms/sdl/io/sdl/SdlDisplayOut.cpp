@@ -46,7 +46,7 @@ void SdlDisplayOut::present(const Canvas& canvas)
     {
         SDL_UpdateTexture(texture, nullptr, canvas.pixels(), canvas.width() * 4);
         SDL_RenderCopy(renderer, texture, nullptr, &dst);
-        if (hasStrip)
+        if (hasStrip && !legendHidden)
         {
             const SDL_Rect sd{0, WIN_H - STRIP_H, STRIP_W, STRIP_H};
             SDL_RenderCopy(renderer, strip, nullptr, &sd);
@@ -58,7 +58,15 @@ void SdlDisplayOut::present(const Canvas& canvas)
 void SdlDisplayOut::setUnscaled(bool unscaled)
 {
     // 1:1 sits centred directly on top of the legend strip, not at the top of the screen
-    dst = unscaled ? SDL_Rect{(WIN_W - 800) / 2, WIN_H - STRIP_H - 480, 800, 480} : SDL_Rect{0, 0, 1024, 614};
+    isUnscaled = unscaled;
+    dst = unscaled ? SDL_Rect{(WIN_W - 800) / 2, legendHidden ? (WIN_H - 480) / 2 : WIN_H - STRIP_H - 480, 800, 480}
+                   : SDL_Rect{0, 0, 1024, legendHidden ? WIN_H : 614};
+}
+
+void SdlDisplayOut::setLegendHidden(bool hidden)
+{
+    legendHidden = hidden;
+    setUnscaled(isUnscaled);
 }
 
 void SdlDisplayOut::setBrightness(int v)

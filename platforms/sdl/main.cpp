@@ -292,6 +292,10 @@ int main(int argc, char** argv)
     const char* lastPage = "";
     uint32_t lastHeld = 0;
 
+    const std::string legendFile = std::string(opt.sd) + "/legend-off";
+    bool legendHidden = access(legendFile.c_str(), F_OK) == 0;
+    if (out)
+        out->setLegendHidden(legendHidden);
     bool shotDone = false;
     // Boot time varies with machine load; --from-ready moves the script clock to the first settled firmware page.
     bool ready = !opt.fromReady;
@@ -359,6 +363,19 @@ int main(int argc, char** argv)
         {
             unscaled = !unscaled;
             out->setUnscaled(unscaled);
+        }
+        if (input.takeLegendToggle() && out)   // L4 + A, remembered in <sd>/legend-off
+        {
+            legendHidden = !legendHidden;
+            if (legendHidden)
+            {
+                if (FILE* f = fopen(legendFile.c_str(), "w"))
+                    fclose(f);
+            }
+            else
+                remove(legendFile.c_str());
+            out->setLegendHidden(legendHidden);
+            out->present(canvas);
         }
         bool shot = input.takeScreenshotRequest();   // P key
         if (ready && !shotDone && opt.screenshotAt && elapsed >= opt.screenshotAtMs)

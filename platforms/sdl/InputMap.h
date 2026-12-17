@@ -60,6 +60,7 @@ constexpr const char* kModInput = "f1";  // L4: the mod key
 constexpr const char* kListInput = "f2"; // R4: the action list key
 constexpr const char* kPasteId = "paste"; // pseudo id, resolved by SdlInput
 constexpr const char* kScaleId = "scale"; // pseudo id: toggles the screen between stretched and 1:1 (SdlInput)
+constexpr const char* kLegendId = "legend"; // pseudo id: shows / hides the legend strip (SdlInput)
 constexpr int kTriggerThreshold = 16000; // L2/R2 axes
 // Pro sticks (tunable, device probe pending). A stick direction goes down above kStickOn
 // and up below kStickOff. The right stick is a jog wheel outside kWheelRadius, kWheelDetents

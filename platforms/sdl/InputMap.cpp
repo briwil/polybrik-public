@@ -121,7 +121,7 @@ const BrickBinding kBrickBindings[] = {
     { "r2", "plus10", "insert" },
     { "r1", "plus1", "preview" },
     { "south", "enter", "redo" },    // L4 + B = Redo
-    { "east", "column", "" }, // A: the cursor column's key held (core patch 20)
+    { "east", "column", InputMap::kLegendId }, // A: the cursor column's key (core patch 20); L4 + A: legend on / off
     { "west", "shift", "shift" },
     { "north", "delete", "undo" },   // L4 + X = Undo (X is Delete)
     { "start", "play", "play" },

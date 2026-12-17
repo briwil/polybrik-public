@@ -17,4 +17,6 @@ public:
     virtual void presentStrip(const uint32_t* pixels, int w, int h) {}
     // true: the canvas 1:1, centred; false: stretched to the screen width (L4 + Menu toggles it at runtime).
     virtual void setUnscaled(bool unscaled) {}
+    // true: no strip; stretched fills the whole screen height, 1:1 sits in the middle (L4 + A).
+    virtual void setLegendHidden(bool hidden) {}
 };
