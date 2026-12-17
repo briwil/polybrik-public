@@ -31,6 +31,8 @@ class SdlInput
     // runScript false holds the --keys script (main's --from-ready gate); its clock starts at the first true call.
     void pump(uint32_t nowMs, bool runScript = true);
     bool quitRequested() const { return quit; }
+    // A side volume button (dir +1 / -1): Shift + the +10 / -10 value key, the firmware's master volume.
+    void onVolumeKey(int dir, bool down);
     bool takeLegendToggle()   // L4 + A since the last call
     {
         bool r = legendToggle;
@@ -83,6 +85,7 @@ class SdlInput
     };
 
     void key(SDL_Scancode sc, bool down, uint32_t nowMs);
+    void pollVolumeKeys(); // KEY_VOLUMEUP / DOWN from /dev/input/event*, which SDL does not report
     void joyEvent(const SDL_Event& e, uint32_t nowMs);
     void deliver(size_t row, bool down); // press or release the Mini key of a pad row
     bool stickAxis(uint8_t axis) const;  // the device has an AxisNeg source on this axis
@@ -96,6 +99,9 @@ class SdlInput
     bool screenshot = false;
     bool scaleToggle = false;
     bool legendToggle = false;
+    std::vector<int> volFds; // evdev nodes, opened on the first pump() once a joystick is there
+    bool volOpened = false;
+    int volHeld = 0;         // the direction whose keys are down, 0 = none
     int8_t latched[SDL_NUM_SCANCODES]; // Mini index while the key is held, -1 otherwise
     bool escDown = false;
     bool chordDown = false; // select + start

@@ -8,6 +8,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#ifdef __linux__
+#include <fcntl.h>
+#include <linux/input.h>
+#include <unistd.h>
+#endif
 
 SdlInput::SdlInput(ButtonsImpl& buttons, PlatformImpl& platform)
   : buttons(buttons), platform(platform), device(InputMap::brickDevice("brick")),
@@ -57,6 +62,57 @@ void SdlInput::deliver(size_t row, bool down)
             buttons.release((uint8_t)InputMap::miniIndex("shift"));
         physPasteShift[row] = false;
     }
+}
+
+void SdlInput::onVolumeKey(int dir, bool down)
+{
+    const uint8_t shift = (uint8_t)InputMap::miniIndex("shift");
+    const uint8_t plus = (uint8_t)InputMap::miniIndex("plus10"), minus = (uint8_t)InputMap::miniIndex("minus10");
+    if (volHeld && (!down || dir != volHeld))
+    {
+        if (down || dir == volHeld)
+        {
+            buttons.release(volHeld > 0 ? plus : minus);
+            if (!physDown[westRow])
+                buttons.release(shift);
+            volHeld = 0;
+        }
+    }
+    if (down && !volHeld)
+    {
+        volHeld = dir;
+        buttons.press(shift);
+        buttons.press(dir > 0 ? plus : minus);
+    }
+}
+
+void SdlInput::pollVolumeKeys()
+{
+#ifdef __linux__
+    if (!volOpened && joy) // a real pad: not the desktop build or a headless run
+    {
+        volOpened = true;
+        for (int i = 0; i < 10; i++)
+        {
+            char path[32];
+            snprintf(path, sizeof(path), "/dev/input/event%d", i);
+            int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC); // no grab: others still see the keys
+            if (fd >= 0)
+                volFds.push_back(fd);
+        }
+    }
+    for (int fd : volFds)
+    {
+        input_event e;
+        while (read(fd, &e, sizeof(e)) == (ssize_t)sizeof(e))
+        {
+            if (e.type != EV_KEY || (e.code != KEY_VOLUMEUP && e.code != KEY_VOLUMEDOWN) || e.value == 2)
+                continue;
+            fprintf(stderr, "input: volume %s %s\n", e.code == KEY_VOLUMEUP ? "up" : "down", e.value ? "down" : "up");
+            onVolumeKey(e.code == KEY_VOLUMEUP ? 1 : -1, e.value != 0);
+        }
+    }
+#endif
 }
 
 bool SdlInput::setDevice(const char* name)
@@ -228,6 +284,7 @@ void SdlInput::wheelMoved()
 
 void SdlInput::pump(uint32_t nowMs, bool runScript)
 {
+    pollVolumeKeys();
     SDL_Event e;
     while (SDL_PollEvent(&e))
     {
