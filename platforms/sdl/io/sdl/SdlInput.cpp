@@ -129,7 +129,10 @@ void SdlInput::joyEvent(const SDL_Event& e, uint32_t nowMs)
     if (e.type == SDL_JOYDEVICEADDED)
     {
         if (!joy && (joy = SDL_JoystickOpen(e.jdevice.which)))
+        {
             joyId = SDL_JoystickInstanceID(joy);
+            fprintf(stderr, "joy: opened '%s', %d buttons\n", SDL_JoystickName(joy), SDL_JoystickNumButtons(joy));
+        }
         return;
     }
     // jdevice.which, jbutton.which, jhat.which and jaxis.which are all the instance id.
@@ -144,6 +147,8 @@ void SdlInput::joyEvent(const SDL_Event& e, uint32_t nowMs)
         joyId = -1;
         return;
     }
+    if (e.type == SDL_JOYBUTTONDOWN)
+        fprintf(stderr, "joy: button %d down\n", (int)e.jbutton.button);
     // shortcut: raw Brick indices, so a desktop pad with another layout maps oddly; add a
     // per-GUID BrickDevice if desktop pads ever matter.
     for (size_t i = 0; i < device->count; i++)
