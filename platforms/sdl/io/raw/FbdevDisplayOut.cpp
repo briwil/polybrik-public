@@ -130,24 +130,45 @@ void FbdevDisplayOut::present(const Canvas& canvas)
         canvasY = wantY;
         stripDirty = true;
     }
-    int lastSy = -1;
-    for (int y = 0; y < canvasH; y++)
+    if (unscaled)
     {
-        uint32_t* row = &frame[(size_t)(canvasY + y) * xres];
-        const int sy = y * ch / canvasH;
-        if (sy == lastSy)
+        for (int y = 0; y < canvasH; y++)
         {
-            memcpy(row, row - xres, (size_t)xres * 4);   // nearest neighbour: repeat the row (cached RAM)
-            continue;
-        }
-        lastSy = sy;
-        const uint32_t* s = src + (size_t)sy * cw;
-        if (unscaled)
+            uint32_t* row = &frame[(size_t)(canvasY + y) * xres];
+            const uint32_t* s = src + (size_t)(y * ch / canvasH) * cw;
             for (int x = 0; x < xres; x++) row[x] = xlut[x] < 0 ? 0 : direct ? s[xlut[x]] : pack(s[xlut[x]], lut, roff, goff, boff, toff);
-        else if (direct)
-            for (int x = 0; x < xres; x++) row[x] = s[xlut[x]];
-        else
-            for (int x = 0; x < xres; x++) row[x] = pack(s[xlut[x]], lut, roff, goff, boff, toff);
+        }
+    }
+    else
+    {
+        // Sharp scaling: each source row is widened once, then rows are mixed where a screen row straddles two.
+        if ((int)xtap.size() != xres || (int)ytap.size() != canvasH)
+        {
+            xtap = sharpTaps(cw, xres);
+            ytap = sharpTaps(ch, canvasH);
+            rowA.resize(xres);
+            rowB.resize(xres);
+        }
+        int haveA = -1, haveB = -1;
+        for (int y = 0; y < canvasH; y++)
+        {
+            uint32_t* row = &frame[(size_t)(canvasY + y) * xres];
+            const SharpTap t = ytap[y];
+            if (haveA != t.i)
+            {
+                if (haveB == t.i) { rowA.swap(rowB); std::swap(haveA, haveB); }
+                else { sharpRow(rowA.data(), src + (size_t)t.i * cw, xtap); haveA = t.i; }
+            }
+            if (t.w)
+            {
+                if (haveB != t.i + 1) { sharpRow(rowB.data(), src + (size_t)(t.i + 1) * cw, xtap); haveB = t.i + 1; }
+                for (int x = 0; x < xres; x++) row[x] = sharpMix(rowA[x], rowB[x], t.w);
+            }
+            else
+                memcpy(row, rowA.data(), (size_t)xres * 4);
+            if (!direct)
+                for (int x = 0; x < xres; x++) row[x] = pack(row[x], lut, roff, goff, boff, toff);
+        }
     }
     // Outside the canvas: black, with the strip at the bottom when it fits. Only rebuilt when it changed.
     if (stripDirty)

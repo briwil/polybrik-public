@@ -3,12 +3,15 @@
 #include "InputMap.h"
 #include "eve/EveEmu.h"
 
+#include <algorithm>
 #include <cstdio>
 
 // display.cpp loads five fonts at handles i + 1: 1 regular 14 px, 2 regular/light 17 px,
 // 3 bold 14, 4 bold 17, 5 regular 12 (Roboto Mono or Liberation Sans by the firmware's
 // font setting). Labels and the hint line use 5, key names 2.
-static const int kFont = 5, kNameFont = 2, kKeyNameFont = 1, kHintFont = 1;   // row 1 names: 14 px, the cells are narrow
+static const int kFont = 5, kNameFont = 2, kKeyNameFont = 2, kHintFont = 1;
+// Text is drawn larger than the firmware fonts, shrunk per string where the cell is too narrow (percent).
+static const int kLabelScale = 135, kNameScale = 135, kHintScale = 130;
 static const uint32_t kBox = 0x1C1C1C, kLabel = 0x8C8C8C, kName = 0xFFFFFF;
 static const uint32_t kChordName = 0xFFC040, kHeldOn = 0xE0A000;
 static const int kGap = 4, kCellH = 56, kLineH = 24, kRowY[3] = { 4, 64, 124 }, kLabelY = 4, kNameY = 26;
@@ -122,8 +125,8 @@ void Legend::draw(EveEmu& emu, const char* const shoulders[4], const char* const
         box.rgb = bg;
         cv.rect(r.x, r.y, r.x + r.w, r.y + r.h, 0, box);
         const Clip in{ r.x + 2, r.y, r.w - 4, r.h };
-        if (label) text(emu, kFont, r.x + 4, r.y + kLabelY, label, labelCol, in);
-        if (name) text(emu, nameFont, r.x + 4, r.y + kNameY, name, nameCol, in);
+        if (label) text(emu, kFont, r.x + 4, r.y + kLabelY, label, labelCol, in, kLabelScale);
+        if (name) text(emu, nameFont, r.x + 4, r.y + kNameY, name, nameCol, in, kNameScale);
     };
     const Modifier* mod = activeModifier(held, heldCount);
     // A cell: amber while it is the held modifier, else its chord name in amber or its key in white.
@@ -155,28 +158,51 @@ void Legend::draw(EveEmu& emu, const char* const shoulders[4], const char* const
     if (plain)   // the hints name the under-screen buttons as the Pro prints them
         for (char* p = line; p[0] && p[1]; p++)
             if ((p[0] == 'L' || p[0] == 'R') && p[1] == '4') p[1] = '3';
-    text(emu, kHintFont, f.x + 4, f.y + 3, line, hint == kIdleHint ? kLabel : kChordName, Clip{ f.x + 2, f.y, f.w - 4, f.h });
+    text(emu, kHintFont, f.x + 4, f.y + 2, line, hint == kIdleHint ? kLabel : kChordName, Clip{ f.x + 2, f.y, f.w - 4, f.h }, kHintScale);
 }
 
 // The glyph blit EveEmu::expandText does through the display list, done directly: the
 // font's first glyph is the first code with a non-zero width (display.cpp first_char),
 // glyphs follow contiguously, each stride * height bytes of L4.
-void Legend::text(EveEmu& emu, int handle, int x, int y, const char* s, uint32_t rgb, const Clip& clip)
+void Legend::text(EveEmu& emu, int handle, int x, int y, const char* s, uint32_t rgb, const Clip& clip, int maxScale)
 {
     const FontDesc& f = emu.font(emu.font(handle).valid ? handle : kFont);
     int first = 0;
     while (first < 128 && !f.widths[first]) first++;
     const uint32_t bytes = (uint32_t)f.stride * f.height;
     glyph.resize(bytes);
-    const BitmapDesc bm{ 0, f.format, f.stride, f.width, f.height, 0, 0, 0 };
+    // The largest scale up to maxScale at which the string stays inside the clip, never below 100.
+    int natural = 0;
+    for (const char* p = s; *p; p++) natural += f.widths[*p & 127];
+    const int avail = clip.x + clip.w - x;
+    const int scale = natural ? std::max(100, std::min(maxScale, avail * 100 / natural)) : 100;
+    const int dw = f.width * scale / 100, dh = f.height * scale / 100;
+    scaled.resize((size_t)dw * dh);
+    const BitmapDesc bm{ 0, BM_L8, (uint16_t)dw, (uint16_t)dw, (uint16_t)dh, 0, 0, 0 };
     const Transform id{ 256, 0, 0, 0, 256, 0 };
     const Paint p{ rgb, 255, BF_SRC_ALPHA, BF_ONE_MINUS_SRC_ALPHA, clip };
+    int pen = 0;   // unscaled pixels, so rounding does not add up along the string
     for (; *s; s++)
     {
         const int c = *s & 127;
         if (!f.widths[c]) continue;
         emu.memRead(f.pointer + (uint32_t)(c - first) * bytes, glyph.data(), bytes);
-        cv.bitmap(bm, glyph.data(), x, y, id, p);
-        x += f.widths[c];
+        // Resample the L4 glyph to L8: each output pixel is the mean of 4 x 4 points of the source.
+        for (int dy = 0; dy < dh; dy++)
+            for (int dx = 0; dx < dw; dx++)
+            {
+                int sum = 0;
+                for (int j = 0; j < 4; j++)
+                    for (int i = 0; i < 4; i++)
+                    {
+                        const int sx = (dx * 8 + 2 * i + 1) * f.width / (dw * 8);
+                        const int sy = (dy * 8 + 2 * j + 1) * f.height / (dh * 8);
+                        const uint8_t b = glyph[(size_t)sy * f.stride + sx / 2];
+                        sum += (sx & 1) ? b & 0xF : b >> 4;
+                    }
+                scaled[(size_t)dy * dw + dx] = (uint8_t)(sum * 17 / 16);
+            }
+        cv.bitmap(bm, scaled.data(), x + pen * scale / 100, y, id, p);
+        pen += f.widths[c];
     }
 }

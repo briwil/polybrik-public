@@ -81,8 +81,8 @@ private:
     }
     void draw(EveEmu& emu, const char* const shoulders[4], const char* const keys[], const char* page,
               const char* const held[], int heldCount, bool modHeld, bool listVisible);
-    void text(EveEmu& emu, int handle, int x, int y, const char* s, uint32_t rgb, const Clip& clip);
+    void text(EveEmu& emu, int handle, int x, int y, const char* s, uint32_t rgb, const Clip& clip, int maxScale);
 
     Canvas cv;
-    std::vector<uint8_t> glyph;
+    std::vector<uint8_t> glyph, scaled;
 };

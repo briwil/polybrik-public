@@ -4,6 +4,7 @@
 // height holds two screens. The framebuffer is blanked and panned back to 0 on destruction.
 #pragma once
 #include "io/IDisplayOut.h"
+#include "io/raw/SharpScale.h"
 
 #include <cstdint>
 #include <vector>
@@ -39,6 +40,8 @@ private:
     int canvasY = 0;        // top row of the canvas: 0 stretched; unscaled, directly above the strip
     bool unscaled = false;
     std::vector<int> xlut;  // destination x -> canvas x
+    std::vector<SharpTap> xtap, ytap;   // stretched mode
+    std::vector<uint32_t> rowA, rowB;   // two widened source rows
     std::vector<uint32_t> strip;
     std::vector<uint32_t> frame;   // the next screen, built in cached RAM and copied to the page in one pass
     bool stripDirty = true;
