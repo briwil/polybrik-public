@@ -160,7 +160,12 @@ void cTextBox::update()
         API_END();
     }
 
+#ifdef PLATFORM_SDL
+    // on the MCU reading address 0 is harmless; on Linux it segfaults
+    textLength = text ? strlen(text) : 0;
+#else
     textLength = strlen(text);
+#endif
     position = text;
 
     API_COLOR(colors[0]);
