@@ -1,4 +1,5 @@
 #include "Cpu.h"
+#include "DevConsole.h"
 #include "ExternalSdram.h"
 #include "MIMXRT1051.h"
 #include "TimeControl.h"
@@ -28,14 +29,14 @@ PlatformImpl platform;
 
 void _debuglog(const char* msg)
 {
-    DbgConsole_Printf("%s\n", msg);
+    DevConsole_Printf("%s\n", msg);
 }
 
 void _debuglogf(const char* format, ...)
 {
     va_list args;
     va_start(args, format);
-    DbgConsole_Vprintf(format, args);
+    DevConsole_Vprintf(format, args);
     va_end(args);
 }
 
@@ -59,7 +60,7 @@ int16_t leftBuffer[128];
 int16_t rightBuffer[128];
 
 extern "C" void updateUsbOutputBuffers(void* left, void* right, int count);
-extern "C" void updateUsbInputBuffers(void* data, int count);
+extern "C" bool updateUsbInputBuffers(void* data, int count);
 
 extern void* _malloc_r(struct _reent* r, size_t sz);
 
@@ -96,8 +97,9 @@ void updateInputBuffers(void* data)
     if (trackerInstance != nullptr)
     {
         static uint32_t usb_rx_buffer[kAudioBlockSamples]{};
-        updateUsbInputBuffers(usb_rx_buffer, kAudioBlockSamples);
-        trackerInstance->updateInputAudioBuffers(data, usb_rx_buffer, kAudioBlockSamples);
+        const bool hasUsbRx = updateUsbInputBuffers(usb_rx_buffer, kAudioBlockSamples);
+        trackerInstance->updateInputAudioBuffers(
+          data, hasUsbRx ? usb_rx_buffer : nullptr, kAudioBlockSamples);
     }
 }
 
@@ -143,10 +145,12 @@ int main(void)
     platform.init();
     trackerInstance->init(&platform);
     enableMallocCheck = true;
+    DevConsole_Init(&platform);
 
     while (1)
     {
         usb->update();
+        DevConsole_Update();
 #ifdef BLINK_LED_ENABLED
         if (timeControl.millis() > timeCounterMs + kLedTestBlinkTimeMs)
         {

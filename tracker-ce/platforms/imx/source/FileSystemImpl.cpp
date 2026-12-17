@@ -1,4 +1,5 @@
 #include "FileSystemImpl.h"
+#include "SdPaths.h"
 #include "TimeControl.h"
 #include "config.h"
 #include "log.h"
@@ -53,6 +54,19 @@ static void freeSdFile(SdFile* f)
             return;
         }
     }
+}
+
+static int countOpenSdFiles()
+{
+    int count = 0;
+    for (size_t i = 0; i < kSdFilePoolSize; ++i)
+    {
+        if (s_sdFilePoolUsed[i])
+        {
+            count++;
+        }
+    }
+    return count;
 }
 
 void FileSystemImpl::update()
@@ -155,8 +169,32 @@ bool FileSystemImpl::initSdDriver()
     return true;
 }
 
+bool FileSystemImpl::remount()
+{
+    // An ejected card was unmounted and its host shut down already. The card
+    // is asked directly because this can be called from the ejection callback,
+    // where lastCardInsertState still says it is in.
+    if (!cardInitializedSuccessfully || !SD_IsCardPresent(&g_sd))
+    {
+        return false;
+    }
+
+    if (int openFiles = countOpenSdFiles(); openFiles > 0)
+    {
+        LOGF("SD card remount with %d open file(s), now invalid.", openFiles);
+    }
+
+    // Mounting initializes the card again, which must not cut off a read that
+    // sample streaming still has in flight.
+    waitAsyncRead();
+
+    SdPaths::resetCache();
+    return f_mount(&g_fileSystem, driverNumberBuffer, 1U) == FR_OK;
+}
+
 void FileSystemImpl::deinitSdDriver()
 {
+    SdPaths::resetCache();
     f_mount(0, driverNumberBuffer, 1);
     memset(&g_fileSystem, 0, sizeof(g_fileSystem));
     SD_HostDeinit(&g_sd);
@@ -453,10 +491,7 @@ int FileSystemImpl::createFilesList(const char* path,
                                     char** list,
                                     uint8_t list_length,
                                     uint16_t max_used_memory,
-                                    enListFileFilter filter,
-                                    uint16_t skip_count,
-                                    uint16_t max_files_in_subdir,
-                                    enListFileFilter folderSizeFilter)
+                                    enListFileFilter filter)
 {
     SdDir dir;
 
@@ -465,14 +500,8 @@ int FileSystemImpl::createFilesList(const char* path,
         return kListError;
     }
 
-    int locationFileCount = dir.createFilesList(start_line,
-                                                list,
-                                                list_length,
-                                                max_used_memory,
-                                                (SdDir::enListFileFilter)filter,
-                                                skip_count,
-                                                max_files_in_subdir,
-                                                (SdDir::enListFileFilter)folderSizeFilter);
+    int locationFileCount = dir.createFilesList(
+      start_line, list, list_length, max_used_memory, (SdDir::enListFileFilter)filter);
 
     dir.close();
     return locationFileCount;

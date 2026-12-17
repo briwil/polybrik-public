@@ -727,11 +727,10 @@ void cInstrumentEditor::showEffectScreen()
     display.setControlText(label[4], "Instrument");
     display.setControlText2(label[4], "MIDI Mapping");
 
-    for (uint8_t i = 5; i < 7; i++)
-    {
-        display.setControlText(label[i], "");
-        display.setControlText2(label[i], "");
-    }
+    display.setControlText(label[5], "");
+    display.setControlText2(label[5], "");
+    display.setControlText(label[6], "Save .pti");
+    display.setControlText2(label[6], "");
     display.setControlText(label[7], "Back");
     display.setControlText2(label[7], "");
 
@@ -766,6 +765,13 @@ void cInstrumentEditor::showEffectScreen()
     display.setControlStyle2(label[4],
                              controlStyleCenterX | controlStyleCenterY | controlStyleFont3);
     display.setControlColors(label[4], display.getTheme().activeButtonLabelsColors);
+
+    const bool canSavePti = (editorInstrument != nullptr && editorInstrument->isActive &&
+                             editorInstrument->sample.length > 0);
+    display.setControlColors(label[6],
+                             canSavePti ? display.getTheme().activeButtonLabelsColors
+                                        : display.getTheme().inactiveButtonLabelsColors);
+    display.refreshControl(label[6]);
 
     display.setControlValue(bgLabel, 255); // 0b10111111
     display.setControlShow(bgLabel);
@@ -1370,8 +1376,10 @@ void cInstrumentEditor::showEnvDecay()
 void cInstrumentEditor::showEnvSustain()
 {
     const uint8_t envSlot = automationDestToEnvSlot(selectedEnvelope);
-    sprintf(
-      labelText[5], "%.0f", (float)(editorInstrument->envelope[envSlot].sustain * 100));
+    snprintf(labelText[5],
+             sizeof(labelText[5]),
+             "%.0f",
+             (float)(editorInstrument->envelope[envSlot].sustain * 100));
 
     if (editorInstrument->isAutomationDestEnabled(selectedEnvelope))
     {
@@ -1429,8 +1437,10 @@ void cInstrumentEditor::showEnvRelease()
 void cInstrumentEditor::showEnvAmount()
 {
     const uint8_t envSlot = automationDestToEnvSlot(selectedEnvelope);
-    sprintf(
-      labelText[7], "%.0f", (float)(editorInstrument->envelope[envSlot].amount * 100));
+    snprintf(labelText[7],
+             sizeof(labelText[7]),
+             "%.0f",
+             (float)(editorInstrument->envelope[envSlot].amount * 100));
 
     if (editorInstrument->isAutomationDestEnabled(selectedEnvelope))
     {
@@ -1494,7 +1504,10 @@ void cInstrumentEditor::showLfoAmount()
 {
     const uint8_t envSlot = automationDestToEnvSlot(selectedEnvelope);
     uint8_t col = (editorInstrument->envelope[envSlot].loop == 3) ? 7 : 5;
-    sprintf(labelText[col], "%.0f", (float)(editorInstrument->lfo[envSlot].amount * 100));
+    snprintf(labelText[col],
+             sizeof(labelText[col]),
+             "%.0f",
+             (float)(editorInstrument->lfo[envSlot].amount * 100));
     display.setControlText2(label[col], labelText[col]);
     display.refreshControl(label[col]);
 

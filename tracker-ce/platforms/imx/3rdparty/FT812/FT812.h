@@ -64,6 +64,8 @@ int FT812_Init(GPIO_Type* pdGpio,
                bool drivePwm);
 void MCU_CSlow(void);
 void MCU_CShigh(void);
+void MCU_BackgroundWriteStarted(void);
+bool MCU_BackgroundWritePoll(void);
 void MCU_PDlow(void);
 void MCU_PDhigh(void);
 void MCU_Delay_3us(void);
@@ -73,6 +75,7 @@ void MCU_set_sleepMode(void);
 void MCU_set_runMode(void);
 void FT812_SetFastTransferMode();
 uint8_t MCU_SPIReadWrite(uint8_t DataToWrite);
+void MCU_SPIWrite32(uint32_t DataToWrite);
 
 void MCU_InitSpi(uint32_t baudrate, uint32_t sourceClock);
 void MCU_StopSpi();

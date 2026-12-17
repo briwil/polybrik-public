@@ -73,13 +73,9 @@ void cSamplePlayback::initDisplayControls()
     bgLabel = display.createControl<cBgLabel>(&prop2);
 
     playModeList.linesCount = 8;
-#ifdef PLATFORM_SDL
-    // Interface::activateModule calls initDisplayControls() before start() (interface.cpp:420-422),
-    // and editorInstrument is still null the first time this page is entered from the Menu grid.
-    playModeList.start = editorInstrument ? editorInstrument->playMode : 0;
-#else
-    playModeList.start = editorInstrument->playMode;
-#endif
+    // start() picks the instrument, and it runs after this on the first visit to the screen.
+    // showPlayModeList() sets the real position before the list is drawn.
+    playModeList.start = (editorInstrument != nullptr) ? editorInstrument->playMode : 0;
     playModeList.length = playModeCount;
     playModeList.data = playModeNames;
     prop.x = (800 / 8) * 6 + 1;
@@ -737,9 +733,10 @@ void cSamplePlayback::showGranularPositionValue()
     uint32_t effectiveGrainLength =
       (currentEnvelopeGranLen > 0) ? currentEnvelopeGranLen
                                    : static_cast<uint32_t>(editorInstrument->granular.grainLength);
+    // An empty instrument has no sample to measure the grain against.
+    uint32_t sampleLength = editorInstrument->sample.length;
     uint16_t granularDisplayedLength =
-      ((uint32_t)(effectiveGrainLength * 600)) /
-      editorInstrument->sample.length;
+      sampleLength > 0 ? ((uint32_t)(effectiveGrainLength * 600)) / sampleLength : 0;
 
     granularPositionInSpectrum = currentEnvelopeGranPos * (600.0 / MAX_16BIT);
 

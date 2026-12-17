@@ -55,7 +55,10 @@ class cFileTransfer
                              uint32_t memOffset,
                              uint8_t mode);
     uint8_t loadFileToMemory(const char* file, uint8_t* memory, uint32_t memSize, uint8_t mode);
-    uint8_t loadSampleToMemory(const char* file, int16_t* memory, uint32_t& outSampleCount);
+    uint8_t loadSampleToMemory(const char* file,
+                               int16_t* memory,
+                               uint32_t maxSampleCount,
+                               uint32_t& outSampleCount);
     uint8_t saveMemoryToFile(uint8_t* memory, const char* file, uint32_t memSize);
 
     uint8_t saveMemoryToWav(int16_t* memoryChannelL,
@@ -66,6 +69,17 @@ class cFileTransfer
     uint8_t loadSampleDataToMemory(FileManagerOperation::SampleLoadData* sampleImportData,
                                    int16_t* memoryAddress,
                                    uint32_t targetSampleRate);
+
+    uint8_t convertWaveToInstrumentFile(FileManagerOperation::SampleLoadData* sampleImportData,
+                                        const char* destFile,
+                                        uint32_t destFileOffset,
+                                        uint32_t targetSampleRate);
+
+    uint8_t copyRawDataBetweenFiles(const char* srcFile,
+                                    uint32_t srcOffset,
+                                    const char* destFile,
+                                    uint32_t destOffset,
+                                    uint32_t sizeBytes);
 
     // load dla nowych instrumentow
     uint8_t loadInstrumentRawSampleDataToMemory(const char* file,
@@ -131,6 +145,15 @@ class cFileTransfer
     uint8_t* srcDataBuff;
 
     uint8_t conversionEnabled;
+    uint8_t channelPass = 0;
+    uint8_t* batchBufLBase = nullptr;
+    uint8_t* batchBufRBase = nullptr;
+    uint8_t* batchBufL = nullptr;
+    uint8_t* batchBufR = nullptr;
+    uint32_t batchCapacity = 0;
+    uint32_t batchFilled = 0;
+    uint32_t batchWriteOffset = 0;
+    uint32_t channelBytesFlushed = 0;
     bool conversionInPlace;
 
     ConversionConfig conversionConfig;

@@ -362,9 +362,11 @@ void cPatternEditor::showPattern(uint8_t forceShow, uint8_t shiftPressed)
             lastShownPattern_blinkState = 1;
         }
     }
-    else
+    else if (lastShownPattern_blinkState != 0)
     {
         lastShownPattern_blinkState = 0;
+        display.setControlColors(label[0], display.getTheme().activeLabelsColors);
+        display.refreshControl(label[0]);
     }
 
     // refresh value
@@ -375,12 +377,16 @@ void cPatternEditor::showPattern(uint8_t forceShow, uint8_t shiftPressed)
           mtConfig.general.numberingMode == NumberingMode::kHexadecimal ? "%02X" : "%d";
 
         snprintf(cPattern, 5, numberFormat, patternToShow);
+        if (lastShownPattern_blinkState == 0)
+        {
+            display.setControlColors(label[0], display.getTheme().activeLabelsColors);
+        }
         display.setControlText2(label[0], cPattern);
         display.refreshControl(label[0]);
     }
 
     // refresh colors
-    if (lastShownPattern_blinkTimer >= 200)
+    if (lastShownPattern_blinkState != 0 && lastShownPattern_blinkTimer >= 200)
     {
         lastShownPattern_blinkTimer = 0;
 
@@ -392,10 +398,6 @@ void cPatternEditor::showPattern(uint8_t forceShow, uint8_t shiftPressed)
         else if (lastShownPattern_blinkState == 2)
         {
             lastShownPattern_blinkState = 1;
-            display.setControlColors(label[0], display.getTheme().activeLabelsColors);
-        }
-        else
-        {
             display.setControlColors(label[0], display.getTheme().activeLabelsColors);
         }
         display.refreshControl(label[0]);
@@ -896,9 +898,11 @@ void cPatternEditor::refreshFillFrom()
         }
         else
         {
-            int16_t min_fx = sequencer.getFxMin(interfaceGlobals.fxIDs[fillData[fillIdx].param]);
+            int16_t min_fx =
+              sequencer.getFxMin(interfaceGlobals.fxNameToId(fillData[fillIdx].param));
 
-            int16_t max_fx = sequencer.getFxMax(interfaceGlobals.fxIDs[fillData[fillIdx].param]);
+            int16_t max_fx =
+              sequencer.getFxMax(interfaceGlobals.fxNameToId(fillData[fillIdx].param));
 
             if (fillData[fillIdx].from < min_fx)
                 fillData[fillIdx].from = min_fx;
@@ -911,14 +915,17 @@ void cPatternEditor::refreshFillFrom()
 
             sequencer.makeFxValLabelWithAlgin(fillText1,
                                               fillTextLen,
-                                              interfaceGlobals.fxIDs[fillData[fillIdx].param],
+                                              interfaceGlobals.fxNameToId(fillData[fillIdx].param),
                                               fillData[fillIdx].from,
                                               Sequencer::fxValLabelAlign_center);
 
             display.setControlText2(label[4], fillText1);
 
-            display.setControlValue(val1PopupBar,
-                                    ((fillData[fillIdx].from - min_fx) * 100) / (max_fx - min_fx));
+            // An FX with a single value, like Off, has no range to place the bar in.
+            int16_t range_fx = max_fx - min_fx;
+            display.setControlValue(
+              val1PopupBar,
+              range_fx > 0 ? ((fillData[fillIdx].from - min_fx) * 100) / range_fx : 0);
         }
     }
 
@@ -990,8 +997,10 @@ void cPatternEditor::refreshFillTo()
         }
         else
         {
-            int16_t min_fx = sequencer.getFxMin(interfaceGlobals.fxIDs[fillData[fillIdx].param]);
-            int16_t max_fx = sequencer.getFxMax(interfaceGlobals.fxIDs[fillData[fillIdx].param]);
+            int16_t min_fx =
+              sequencer.getFxMin(interfaceGlobals.fxNameToId(fillData[fillIdx].param));
+            int16_t max_fx =
+              sequencer.getFxMax(interfaceGlobals.fxNameToId(fillData[fillIdx].param));
 
             if (fillData[fillIdx].to < min_fx)
                 fillData[fillIdx].to = min_fx;
@@ -1007,14 +1016,16 @@ void cPatternEditor::refreshFillTo()
 
             sequencer.makeFxValLabelWithAlgin(fillText2,
                                               fillTextLen,
-                                              interfaceGlobals.fxIDs[fillData[fillIdx].param],
+                                              interfaceGlobals.fxNameToId(fillData[fillIdx].param),
                                               fillData[fillIdx].to,
                                               Sequencer::fxValLabelAlign_center);
 
             display.setControlText2(label[5], fillText2);
 
-            display.setControlValue(val2PopupBar,
-                                    ((fillData[fillIdx].to - min_fx) * 100) / (max_fx - min_fx));
+            // An FX with a single value, like Off, has no range to place the bar in.
+            int16_t range_fx = max_fx - min_fx;
+            display.setControlValue(
+              val2PopupBar, range_fx > 0 ? ((fillData[fillIdx].to - min_fx) * 100) / range_fx : 0);
             display.refreshControl(label[5]);
         }
     }
@@ -1183,7 +1194,8 @@ void cPatternEditor::showMuteButtons(uint8_t state, bool midiTracks)
             char* bottomText = (char*)"";
             auto colors = display.getTheme().inactiveLabelsColors;
 
-            bool showButton = midiTracks ? i < kMidiTracks : true;
+            const int trackIdx = midiTracks ? (i + kSampleTracks) : i;
+            bool showButton = (trackIdx < getProjectMaxTracks());
             if (showButton)
             {
                 int mute =
@@ -1233,7 +1245,7 @@ void cPatternEditor::showRecordArmingButtons(uint8_t state, bool midiTracks)
             char* bottomText = (char*)"";
             auto colors = display.getTheme().inactiveLabelsColors;
 
-            bool showButton = midiTracks ? buttonIdx < kMidiTracks : true;
+            bool showButton = (trackIdx < getProjectMaxTracks());
             if (showButton)
             {
                 topText = (char*)"Live REC";

@@ -12,6 +12,7 @@
 #include "config.h"
 #include "core/interface.h"
 #include "cr_section_macros.h"
+#include "fileBrowser/GlobalFileBrowser.h"
 #include "fileManager.h"
 #include "performanceMode/performanceMode.h"
 #include "util_math.h"
@@ -58,6 +59,7 @@ static void functEffectSelectDelay();
 static void functEffectSelectOverdrive();
 static void functEffectSelectBitDepth();
 static void functOpenInstrumentSynthesizer();
+static void functEffectSavePti();
 static void functEffectBack();
 
 void changeParamsVelocity(int16_t value);
@@ -182,16 +184,24 @@ static const SdlActionListDef kInstrMidiMapList = { "instr_midi_mapping", kInstr
 void cInstrumentEditor::update()
 {
     moduleRefresh = 0;
+#if GUI_HANDLE_SYNTH
+    updatePendingSynthModel();
+#endif
 }
 
 void cInstrumentEditor::start(uint32_t options)
 {
     moduleRefresh = 1;
+#if GUI_HANDLE_SYNTH
+    const uint8_t prevMode = mode;
+#endif
 
     if (mtProject.values.lastUsedInstrument >= SYNTH_INSTRUMENTS_START_IDX + kSynthParts)
     {
         mtProject.values.lastUsedInstrument = 0;
     }
+
+    bool openEffectsWindow = false;
 
     // adjust mode when instrument is other than current mode expects
     switch (options)
@@ -261,12 +271,22 @@ void cInstrumentEditor::start(uint32_t options)
             }
             break;
         }
+        case 5:
+        {
+            if (isSampleInstrument(mtProject.values.lastUsedInstrument))
+            {
+                mode = mtInstEditModeParams;
+                openEffectsWindow = true;
+            }
+            break;
+        }
         default:
         {
 #if GUI_HANDLE_SYNTH
             if (mtProject.values.lastUsedInstrument >= SYNTH_INSTRUMENTS_START_IDX)
             {
-                if (mode != mtInstEditModeSynth && mode != mtInstEditModeSynthMacros)
+                if (mode != mtInstEditModeSynth && mode != mtInstEditModeSynthMacros &&
+                    mode != mtInstEditModeSynthPatchEdit)
                 {
                     mode = mtInstEditModeSynth;
                 }
@@ -304,6 +324,13 @@ void cInstrumentEditor::start(uint32_t options)
     lightUpPadBoard();
 
     setBaseScreenFunct();
+
+#if GUI_HANDLE_SYNTH
+    if (prevMode == mtInstEditModeSynthPatchEdit && mode != mtInstEditModeSynthPatchEdit)
+    {
+        cleanPatchEditorResources();
+    }
+#endif
 
     switch (mode)
     {
@@ -365,7 +392,14 @@ void cInstrumentEditor::start(uint32_t options)
         default:
         {
             showInstrumentParams();
-            setDefaultScreenFunct();
+            if (openEffectsWindow)
+            {
+                switchToEffectScreen();
+            }
+            else
+            {
+                setDefaultScreenFunct();
+            }
             break;
         }
     }
@@ -389,6 +423,9 @@ void cInstrumentEditor::stop()
 
     moduleRefresh = 0;
 #if GUI_HANDLE_SYNTH
+    // The "Init patch" popup blocks all inputs but its two buttons, and only those buttons
+    // unblock them. The module can be closed under the popup, e.g. when the card is removed.
+    ip->unblockAllInputs();
     exitSynthEditor();
     cleanPatchEditorResources();
     cleanMacrosResources();
@@ -535,6 +572,7 @@ void cInstrumentEditor::setEffectScreenFunct()
     ip->setButtonObj(interfaceButton2, buttonPress, functEffectSelectReverb);
     ip->setButtonObj(interfaceButton3, buttonPress, functEffectSelectDelay);
     ip->setButtonObj(interfaceButton4, buttonPress, functOpenInstrumentSynthesizer);
+    ip->setButtonObj(interfaceButton6, buttonPress, functEffectSavePti);
 
     ip->setButtonObj(interfaceButton7, buttonPress, functEffectBack);
 #ifdef PLATFORM_SDL
@@ -1131,6 +1169,11 @@ static void functSwitchMode()
     }
     else if (IE->mode == mtInstEditModeSynthMacros)
     {
+        IE->mode = mtInstEditModeSynth;
+    }
+    else if (IE->mode == mtInstEditModeSynthPatchEdit)
+    {
+        IE->cleanPatchEditorResources();
         IE->mode = mtInstEditModeSynth;
     }
 #endif
@@ -2887,9 +2930,13 @@ void cInstrumentEditor::lightUpPadBoard()
         if (isSynthInstrument(mtProject.values.lastUsedInstrument))
         {
             int synthIdx = instrumentIdxToSynthIdx(mtProject.values.lastUsedInstrument);
+            const auto& synthTypes = getSynth()->getSynthTypes();
+            int synthType = std::clamp<int>(mtProject.values.synthPart[synthIdx].synthType,
+                                            0,
+                                            std::max<int>(0, static_cast<int>(synthTypes.size()) - 1));
 
-            if (Synth::kSynthTypes.at(mtProject.values.synthPart[synthIdx].synthType) ==
-                polysynth::InstrumentTypeId::kDrumSynth)
+            if (!synthTypes.empty() &&
+                synthTypes.at(synthType) == polysynth::InstrumentTypeId::kDrumSynth)
             {
                 for (int padIdx = 0; padIdx < 48; padIdx++)
                 {
@@ -2934,9 +2981,14 @@ void cInstrumentEditor::lightUpPadBoard()
                 if (isSynthInstrument(mtProject.values.lastUsedInstrument))
                 {
                     int synthIdx = instrumentIdxToSynthIdx(mtProject.values.lastUsedInstrument);
+                    const auto& synthTypes = getSynth()->getSynthTypes();
+                    int synthType = std::clamp<int>(
+                      mtProject.values.synthPart[synthIdx].synthType,
+                      0,
+                      std::max<int>(0, static_cast<int>(synthTypes.size()) - 1));
 
-                    if (Synth::kSynthTypes.at(mtProject.values.synthPart[synthIdx].synthType) ==
-                        polysynth::InstrumentTypeId::kDrumSynth)
+                    if (!synthTypes.empty() &&
+                        synthTypes.at(synthType) == polysynth::InstrumentTypeId::kDrumSynth)
                     {
 
                         int playedPad = clamp<int>(IE->convertPadForEditPatchScreen(pad), 0, 47);
@@ -2990,7 +3042,8 @@ static void functMiniMiddle(uint8_t state)
     // Hold is set to button function with Press state . We have to handle it by rejecting
     // repetitive states if we don't want hold.
 
-    if (mtProject.instrument[mtProject.values.lastUsedInstrument].playMode == playModeBeatSlice)
+    if (mtProject.values.lastUsedInstrument < kSampleInstrumentsCount &&
+        mtProject.instrument[mtProject.values.lastUsedInstrument].playMode == playModeBeatSlice)
     {
         int note = mtProject.instrument[mtProject.values.lastUsedInstrument].selectedSlice +
                    FIRST_BEAT_SLICE_NOTE;
@@ -3058,7 +3111,10 @@ static void functInstrument(uint8_t state)
 
     if (state == buttonRelease)
     {
-        IE->editorInstrument = &mtProject.instrument[mtProject.values.lastUsedInstrument];
+        if (mtProject.values.lastUsedInstrument < kSampleInstrumentsCount)
+        {
+            IE->editorInstrument = &mtProject.instrument[mtProject.values.lastUsedInstrument];
+        }
         IE->cancelPopups();
 
         IE->lightUpPadBoard();
@@ -3251,6 +3307,49 @@ static void functOpenInstrumentSynthesizer()
     IE->cancelMultiFrame();
 
     IE->start(3);
+}
+
+static void functEffectSavePti()
+{
+    const uint8_t instrIdx = mtProject.values.lastUsedInstrument;
+    if (!isSampleInstrument(instrIdx) || IE->editorInstrument == nullptr ||
+        !IE->editorInstrument->isActive || IE->editorInstrument->sample.length == 0)
+    {
+        mtPopups.show(1, "Instrument slot is empty");
+        return;
+    }
+
+    sequencer.stopManualNotes();
+
+    std::string defName = "instrument";
+    if (IE->editorInstrument->sample.file_name[0] != '\0')
+    {
+        defName = IE->editorInstrument->sample.file_name;
+        if (defName.size() > 4 && hasFileExtension(defName.c_str(), "pti"))
+        {
+            defName.resize(defName.size() - 4);
+        }
+    }
+
+    GlobalFileBrowserConfig cfg;
+    cfg.mode = GlobalFileBrowserConfig::Mode::kSaveGenericFile;
+    cfg.title = "Save Instrument (.pti)";
+    cfg.initialDirectory = "/";
+    cfg.defaultFileName = defName;
+    cfg.extensionFilter = ".pti";
+    cfg.maxNameLength = sizeof(strInstrument::strSampleBankSlot::file_name) - 1;
+    cfg.contextKey = "save_pti";
+    cfg.returnModule = IE;
+    cfg.returnModuleOptions = 5;
+
+    cfg.onConfirm = [instrIdx](const std::string& fullPath)
+    {
+        sequencer.stopManualNotes();
+        bool ok = newFileManager.saveInstrumentToPtiFile(instrIdx, fullPath.c_str());
+        mtPopups.show(ok ? 0 : 1, ok ? "Instrument saved" : "Error saving .pti");
+    };
+
+    openGlobalFileBrowser(cfg);
 }
 
 static void functEffectBack()

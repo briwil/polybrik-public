@@ -5,6 +5,7 @@
 
 #include "fileTransfer.h"
 #include "instrumentFileValidation.h"
+#include "util_string.h"
 #include <string.h>
 
 extern uint8_t externalRamFileManagerSrcBuff[READ_WRITE_BUFOR_SIZE];
@@ -111,22 +112,17 @@ uint8_t cFileTransfer::loadFileToMemory(const char* file,
 {
     if (transferStep == 0)
     {
-        if (!fileSystem->exists(file))
-            return fileTransferFileNoExist;
-
         auto [isOpen, fileHandle] =
           fileSystem->openFile(file, FileSystem::FileOpenMode::kRead, &transferFile);
-        if (isOpen)
-        {
-            sourceMemTotal = memSize;
-            memStep = (mode == fileWholeOnce)      ? sourceMemTotal
-                      : (mode == fileDivIntoParts) ? memoryReadPerPart
-                                                   : READ_WRITE_BUFOR_SIZE;
-            sourceMemComplited = 0;
-            transferStep = 1;
+        if (!isOpen)
+            return fileTransferFileNoExist;
 
-            memset(memory, 0, memSize);
-        }
+        sourceMemTotal = memSize;
+        memStep = (mode == fileWholeOnce)      ? sourceMemTotal
+                  : (mode == fileDivIntoParts) ? memoryReadPerPart
+                                               : READ_WRITE_BUFOR_SIZE;
+        sourceMemComplited = 0;
+        transferStep = 1;
     }
 
     if (transferStep == 1)
@@ -161,6 +157,13 @@ uint8_t cFileTransfer::loadFileToMemory(const char* file,
             {
                 transferStep = 3;
             }
+            else if (mode == fileWholeOnce)
+            {
+                // Everything was asked for in one read, so a shorter result means
+                // the file ends here. Waiting for more would hand the rest of this
+                // transfer to whoever calls next, with a different buffer.
+                transferStep = 3;
+            }
             else
             {
                 return fileTransferInProgress;
@@ -171,6 +174,10 @@ uint8_t cFileTransfer::loadFileToMemory(const char* file,
 
     if (transferStep == 3)
     {
+        if (sourceMemComplited < memSize)
+        {
+            memset(memory + sourceMemComplited, 0, memSize - sourceMemComplited);
+        }
         transferStep = 0;
         fileSystem->closeFile(transferFile, false);
         return fileTransferEnd;
@@ -181,8 +188,29 @@ uint8_t cFileTransfer::loadFileToMemory(const char* file,
     return fileTransferError;
 }
 
+// Returns how many of the bytes just read can be stored without passing samplesLeft samples at
+// the destination: as they are, or after the conversion to the destination sample rate.
+static uint32_t limitToDestination(uint32_t bytesRead,
+                                   uint32_t samplesLeft,
+                                   const ConversionConfig* conversion)
+{
+    uint64_t bytesThatFit = (uint64_t)samplesLeft * 2;
+
+    if (conversion != nullptr)
+    {
+        const uint32_t bytesPerFrame =
+          (conversion->sourceBitsPerSample / 8) * conversion->sourceChannelCount;
+        const uint64_t framesThatFit =
+          (uint64_t)samplesLeft * conversion->sourceSampleRate / conversion->destSampleRate;
+        bytesThatFit = framesThatFit * bytesPerFrame;
+    }
+
+    return (bytesThatFit < bytesRead) ? (uint32_t)bytesThatFit : bytesRead;
+}
+
 uint8_t cFileTransfer::loadSampleToMemory(const char* file,
                                           int16_t* memory,
+                                          uint32_t maxSampleCount,
                                           uint32_t& outSampleCount)
 {
     if (transferStep == 0)
@@ -238,10 +266,18 @@ uint8_t cFileTransfer::loadSampleToMemory(const char* file,
 
         if (result >= 0)
         {
+            // The caller sized the destination from the length of the file, as if it held
+            // 16 bit mono samples at 44.1 kHz. A file in a format that grows in the
+            // conversion, or with data behind its data chunk, would be written past it.
+            const uint32_t samplesLeft =
+              (maxSampleCount > convertedDataSize) ? maxSampleCount - convertedDataSize : 0;
+            const uint32_t usableBytes = limitToDestination(
+              result, samplesLeft, conversionEnabled ? &conversionConfig : nullptr);
+
             if (conversionEnabled)
             {
                 conversionConfig.inputData = externalRamFileManagerBuffL;
-                conversionConfig.inputSize = result;
+                conversionConfig.inputSize = usableBytes;
                 conversionConfig.outPtrL = memory + convertedDataSize;
                 conversionConfig.outPtrR = nullptr;
 
@@ -249,8 +285,8 @@ uint8_t cFileTransfer::loadSampleToMemory(const char* file,
             }
             else
             {
-                memcpy(memory + convertedDataSize, externalRamFileManagerBuffL, result);
-                convertedDataSize += result / 2;
+                memcpy(memory + convertedDataSize, externalRamFileManagerBuffL, usableBytes);
+                convertedDataSize += usableBytes / 2;
             }
 
             sourceMemComplited += result;
@@ -447,14 +483,9 @@ uint8_t cFileTransfer::copyFile(const char* src, const char* dest)
 
     if (transferStep == 2)
     {
-        uint32_t fileNameLen = strlen(src);
         bool invalidInstrument = false;
 
-        if (fileNameLen >= 4 &&
-            ((src[fileNameLen - 1] == 'i') || (src[fileNameLen - 1] == 'I')) &&
-            ((src[fileNameLen - 2] == 't') || (src[fileNameLen - 2] == 'T')) &&
-            ((src[fileNameLen - 3] == 'p') || (src[fileNameLen - 3] == 'P')) &&
-            (src[fileNameLen - 4] == '.'))
+        if (hasFileExtension(src, "pti"))
         {
             fileSystem->seekFile(0, transferFile);
             strInstrumentFile instrumentFile;
@@ -646,7 +677,18 @@ uint8_t cFileTransfer::copySample(const char* src,
                 conversionConfig.destSampleRate = 44100;
 
                 convertedDataSize = 0;
-                transferStep = 1;
+
+                // A chunk that is not converted in place is converted to 16 bit mono at
+                // 44.1 kHz behind itself in the same buffer. Below this byte rate the result
+                // of one chunk is longer than the rest of the buffer.
+                const int minBytesPerSec =
+                  (READ_WRITE_BUFOR_SIZE / 16) * (44100 * 2) /
+                  (READ_WRITE_BUFOR_SIZE - 2 * (READ_WRITE_BUFOR_SIZE / 16));
+
+                if (conversionInPlace || bytesPerSec >= minBytesPerSec)
+                {
+                    transferStep = 1;
+                }
             }
         }
     }
@@ -1298,6 +1340,7 @@ uint8_t cFileTransfer::saveMemoryToWav(int16_t* memoryChannelL,
         {
             if (memoryChannelL == memoryChannelR)
             {
+                conversionInPlace = false;
                 sourceMemTotal = samplesCount * 2;
             }
             else
@@ -1305,6 +1348,9 @@ uint8_t cFileTransfer::saveMemoryToWav(int16_t* memoryChannelL,
                 conversionInPlace = true; // combine two buffers into stereo file
                 sourceMemTotal = samplesCount * 4;
             }
+
+            // the header is written last, in front of the data
+            fileSystem->seekFile(sizeof(sampleHead), transferFile);
 
             memStep = READ_WRITE_BUFOR_SIZE;
             sourceMemComplited = 0;
@@ -1324,7 +1370,7 @@ uint8_t cFileTransfer::saveMemoryToWav(int16_t* memoryChannelL,
         if (conversionInPlace)
         {
             uint32_t offset = sourceMemComplited / 4;
-            for (uint32_t sample = 0; sample < memStep / 2; sample++)
+            for (uint32_t sample = 0; sample < memStep / 4; sample++)
             {
                 ((int16_t*)externalRamFileManagerSrcBuff)[2 * sample] =
                   memoryChannelL[sample + offset];
@@ -1514,5 +1560,609 @@ uint8_t cFileTransfer::loadSampleDataToMemory(
 
     transferStep = 0;
     fileSystem->closeFile(transferFile, false);
+    return fileTransferError;
+}
+
+extern int16_t externalRamSampleMemory[SAMPLE_MEMORY_SIZE / 2];
+
+static constexpr uint32_t kAlignedWriteChunkSize = 256 * 1024;
+
+static void findFreeSampleRamScratchStereo(uint32_t channels,
+                                           uint8_t*& outBaseL,
+                                           uint8_t*& outBaseR,
+                                           uint32_t& outCapPerChannel)
+{
+    uint8_t* scratchStart = reinterpret_cast<uint8_t*>(externalRamSampleMemory);
+    for (int i = 0; i < kSampleInstrumentsCount; i++)
+    {
+        if (mtProject.instrument[i].isActive && mtProject.instrument[i].sample.address != nullptr)
+        {
+            uint32_t frames = mtProject.sampleMemory[i].isStreamed
+                                ? mtProject.sampleMemory[i].ramFrames
+                                : (mtProject.sampleMemory[i].ramFrames > 0
+                                     ? mtProject.sampleMemory[i].ramFrames
+                                     : mtProject.instrument[i].sample.length);
+            uint32_t ch = (mtProject.sampleMemory[i].isStereo ||
+                           mtProject.sampleMemory[i].address[strSampleMemory::Channel::kRight] !=
+                             mtProject.sampleMemory[i].address[strSampleMemory::Channel::kLeft])
+                            ? 2
+                            : 1;
+            uint8_t* endPtr = reinterpret_cast<uint8_t*>(mtProject.instrument[i].sample.address) +
+                              frames * ch * sizeof(int16_t);
+            if (endPtr > scratchStart)
+            {
+                scratchStart = endPtr;
+            }
+        }
+    }
+
+    uintptr_t alignedStart = (reinterpret_cast<uintptr_t>(scratchStart) + 511u) & ~uintptr_t(511u);
+    uint8_t* ramEnd = reinterpret_cast<uint8_t*>(externalRamSampleMemory) + SAMPLE_MEMORY_SIZE;
+
+    if (channels == 2)
+    {
+        if (ramEnd > reinterpret_cast<uint8_t*>(alignedStart) + (READ_WRITE_BUFOR_SIZE * 2 + 1024))
+        {
+            uint32_t avail = static_cast<uint32_t>(ramEnd - reinterpret_cast<uint8_t*>(alignedStart));
+            if (avail > 8 * 1024 * 1024)
+            {
+                avail = 8 * 1024 * 1024;
+            }
+            uint32_t half = ((avail / 2) - 512) & ~uint32_t(511);
+            outBaseL = reinterpret_cast<uint8_t*>(alignedStart);
+            outBaseR = outBaseL + half + 512;
+            outCapPerChannel = half;
+            return;
+        }
+        uint32_t half = ((READ_WRITE_BUFOR_SIZE / 2) - 512) & ~uint32_t(511);
+        outBaseL = externalRamFileManagerBuffL;
+        outBaseR = externalRamFileManagerBuffL + half + 512;
+        outCapPerChannel = half;
+    }
+    else
+    {
+        if (ramEnd > reinterpret_cast<uint8_t*>(alignedStart) + (READ_WRITE_BUFOR_SIZE + 512))
+        {
+            uint32_t avail = static_cast<uint32_t>(ramEnd - reinterpret_cast<uint8_t*>(alignedStart));
+            if (avail > 8 * 1024 * 1024)
+            {
+                avail = 8 * 1024 * 1024;
+            }
+            uint32_t cap = (avail - 512) & ~uint32_t(511);
+            outBaseL = reinterpret_cast<uint8_t*>(alignedStart);
+            outBaseR = nullptr;
+            outCapPerChannel = cap;
+            return;
+        }
+        uint32_t cap = (READ_WRITE_BUFOR_SIZE - 512) & ~uint32_t(511);
+        outBaseL = externalRamFileManagerBuffL;
+        outBaseR = nullptr;
+        outCapPerChannel = cap;
+    }
+}
+
+uint8_t cFileTransfer::convertWaveToInstrumentFile(
+  FileManagerOperation::SampleLoadData* sampleImportData,
+  const char* destFile,
+  uint32_t destFileOffset,
+  uint32_t targetSampleRate)
+{
+    uint32_t targetChannelBytes = sampleImportData->destSampleCountPerChannel * 2;
+
+    if (transferStep == 0)
+    {
+        char srcFilePath[PATCH_SIZE];
+        snprintf(srcFilePath,
+                 sizeof(srcFilePath),
+                 "%s/%s",
+                 sampleImportData->filePath,
+                 sampleImportData->fileName);
+
+        if (!fileSystem->exists(srcFilePath))
+        {
+            return fileTransferFileNoExist;
+        }
+        if (!fileSystem->exists(destFile))
+        {
+            return fileTransferFileNoValid;
+        }
+
+        auto [isOpen, fileHandle] =
+          fileSystem->openFile(srcFilePath, FileSystem::FileOpenMode::kRead, &transferFile);
+        if (isOpen)
+        {
+            auto [isDestOpen, destHandle] =
+              fileSystem->openFile(destFile, FileSystem::FileOpenMode::kWriteOpen, &transferFile2);
+            if (!isDestOpen)
+            {
+                fileSystem->closeFile(transferFile, false);
+                transferStep = 0;
+                return fileTransferError;
+            }
+
+            sourceMemComplited = 0;
+            convertedDataSize = 0;
+            channelPass = 0;
+            batchFilled = 0;
+            batchWriteOffset = 0;
+            channelBytesFlushed = 0;
+            destDataOffset = destFileOffset;
+
+            findFreeSampleRamScratchStereo(
+              sampleImportData->destChannelCount, batchBufLBase, batchBufRBase, batchCapacity);
+
+            uint32_t filePosL = destDataOffset;
+            batchBufL = batchBufLBase + (filePosL & 3u);
+            if (sampleImportData->destChannelCount == 2)
+            {
+                uint32_t filePosR = destDataOffset + targetChannelBytes;
+                batchBufR = batchBufRBase + (filePosR & 3u);
+            }
+            else
+            {
+                batchBufR = nullptr;
+            }
+
+            conversionConfig.sourceChannelCount = sampleImportData->sourceChannelCount;
+            conversionConfig.sourceBitsPerSample = sampleImportData->sourceBitsPerSample;
+            conversionConfig.sourceSampleRate = sampleImportData->sourceSampleRate;
+            conversionConfig.sourceFormat = sampleImportData->sourceFormat;
+            conversionConfig.destSampleRate = targetSampleRate;
+
+            uint32_t finalFileSize =
+              destDataOffset + targetChannelBytes * sampleImportData->destChannelCount;
+            if (!fileSystem->seekFile(sampleImportData->fileOffset, transferFile) ||
+                !fileSystem->seekFile(finalFileSize, transferFile2) ||
+                !fileSystem->seekFile(destDataOffset, transferFile2))
+            {
+                fileSystem->closeFile(transferFile, false);
+                fileSystem->closeFile(transferFile2, false);
+                transferStep = 0;
+                return fileTransferError;
+            }
+
+            sourceMemTotal = fileSystem->getFileAvailable(transferFile);
+            uint32_t expectedBytes = sampleImportData->sourceAllChannelBytesPerSample *
+                                     sampleImportData->sourceTotalSamplesCountPerChannel;
+            if (sourceMemTotal < expectedBytes)
+            {
+                fileSystem->closeFile(transferFile, false);
+                fileSystem->closeFile(transferFile2, false);
+                transferStep = 0;
+                return fileTransferFileNoValid;
+            }
+            sourceMemTotal = expectedBytes;
+
+            uint32_t maxOutPerStep = (batchCapacity < READ_WRITE_BUFOR_SIZE)
+                                       ? batchCapacity
+                                       : READ_WRITE_BUFOR_SIZE;
+            if (sampleImportData->conversion)
+            {
+                uint32_t bps = sampleImportData->sourceAllChannelBytesPerSample;
+                if (bps == 0)
+                {
+                    bps = 2;
+                }
+                uint32_t maxInputFrames =
+                  (uint32_t)(((uint64_t)(maxOutPerStep / 2) * sampleImportData->sourceSampleRate) /
+                             targetSampleRate);
+                if (maxInputFrames == 0)
+                {
+                    maxInputFrames = 1;
+                }
+                uint32_t maxInputBytes = maxInputFrames * bps;
+                uint32_t bufAligned = (READ_WRITE_BUFOR_SIZE / bps) * bps;
+                memStep = (maxInputBytes < bufAligned) ? maxInputBytes : bufAligned;
+                if (memStep == 0)
+                {
+                    memStep = bps;
+                }
+            }
+            else
+            {
+                memStep = maxOutPerStep;
+            }
+
+            transferStep = 1;
+        }
+    }
+
+    if (transferStep == 1)
+    {
+        uint32_t readSize = (sourceMemTotal - sourceMemComplited < memStep)
+                              ? (sourceMemTotal - sourceMemComplited)
+                              : memStep;
+
+        int32_t bytesReadFromSource =
+          (readSize > 0)
+            ? fileSystem->readFile(externalRamFileManagerSrcBuff, readSize, transferFile)
+            : 0;
+
+        if (bytesReadFromSource < 0)
+        {
+            transferStep = 0;
+            fileSystem->closeFile(transferFile, false);
+            fileSystem->closeFile(transferFile2, false);
+            return fileTransferError;
+        }
+
+        if (bytesReadFromSource > 0)
+        {
+            uint32_t bytesConverted = 0;
+
+            if (sampleImportData->conversion)
+            {
+                conversionConfig.inputData = externalRamFileManagerSrcBuff;
+                conversionConfig.inputSize = bytesReadFromSource;
+                conversionConfig.outPtrL = reinterpret_cast<int16_t*>(batchBufL + batchFilled);
+                conversionConfig.outPtrR =
+                  (sampleImportData->destChannelCount == 2)
+                    ? reinterpret_cast<int16_t*>(batchBufR + batchFilled)
+                    : nullptr;
+
+                uint32_t samplesConverted = convertAudioData(conversionConfig);
+                bytesConverted = samplesConverted * 2;
+            }
+            else
+            {
+                bytesConverted = (uint32_t)bytesReadFromSource;
+                memcpy(batchBufL + batchFilled, externalRamFileManagerSrcBuff, bytesConverted);
+            }
+
+            uint32_t remainingChannel = targetChannelBytes - convertedDataSize;
+            uint32_t toKeep =
+              (bytesConverted > remainingChannel) ? remainingChannel : bytesConverted;
+
+            batchFilled += toKeep;
+            convertedDataSize += toKeep;
+            sourceMemComplited += (uint32_t)bytesReadFromSource;
+            transferBytesComplited += (uint32_t)bytesReadFromSource;
+        }
+
+        bool eofReached = (bytesReadFromSource == 0 || sourceMemComplited >= sourceMemTotal ||
+                           convertedDataSize >= targetChannelBytes);
+        if (eofReached && convertedDataSize < targetChannelBytes)
+        {
+            uint32_t padRoom = batchCapacity - batchFilled;
+            uint32_t padNeeded = targetChannelBytes - convertedDataSize;
+            uint32_t padNow = (padNeeded < padRoom) ? padNeeded : padRoom;
+            if (padNow > 0)
+            {
+                memset(batchBufL + batchFilled, 0, padNow);
+                if (sampleImportData->destChannelCount == 2)
+                {
+                    memset(batchBufR + batchFilled, 0, padNow);
+                }
+                batchFilled += padNow;
+                convertedDataSize += padNow;
+            }
+        }
+
+        if (batchFilled + READ_WRITE_BUFOR_SIZE > batchCapacity || eofReached)
+        {
+            if (batchFilled > 0)
+            {
+                batchWriteOffset = 0;
+                if (!fileSystem->seekFile(destDataOffset + channelBytesFlushed, transferFile2))
+                {
+                    transferStep = 0;
+                    fileSystem->closeFile(transferFile, false);
+                    fileSystem->closeFile(transferFile2, false);
+                    return fileTransferError;
+                }
+                transferStep = 2;
+                return fileTransferInProgress;
+            }
+            else
+            {
+                transferStep = 4;
+            }
+        }
+        else
+        {
+            return fileTransferInProgress;
+        }
+    }
+
+    if (transferStep == 2 || transferStep == 3)
+    {
+        uint8_t* activeBuf = (transferStep == 2) ? batchBufL : batchBufR;
+        uint32_t baseFilePos =
+          (transferStep == 2)
+            ? (destDataOffset + channelBytesFlushed)
+            : (destDataOffset + targetChannelBytes + channelBytesFlushed);
+
+        uint32_t remaining = batchFilled - batchWriteOffset;
+        if (remaining > 0)
+        {
+            uint32_t curFilePos = baseFilePos + batchWriteOffset;
+            uint32_t chunk = remaining;
+            if (batchWriteOffset == 0 && (curFilePos & 511u) != 0)
+            {
+                uint32_t headBytes = 512u - (curFilePos & 511u);
+                if (chunk > headBytes)
+                {
+                    uint32_t alignedRest =
+                      ((chunk - headBytes) > kAlignedWriteChunkSize)
+                        ? kAlignedWriteChunkSize
+                        : ((chunk - headBytes) & ~uint32_t(511u));
+                    if (alignedRest > 0)
+                    {
+                        int32_t wHead =
+                          fileSystem->writeFile(activeBuf, headBytes, transferFile2);
+                        if (wHead != (int32_t)headBytes)
+                        {
+                            transferStep = 0;
+                            fileSystem->closeFile(transferFile, false);
+                            fileSystem->closeFile(transferFile2, false);
+                            return fileTransferError;
+                        }
+                        batchWriteOffset += headBytes;
+                        transferBytesComplited += headBytes;
+                        remaining -= headBytes;
+                        chunk = (remaining > kAlignedWriteChunkSize)
+                                  ? kAlignedWriteChunkSize
+                                  : remaining;
+                        if (chunk > 512u && chunk < remaining)
+                        {
+                            chunk &= ~uint32_t(511u);
+                        }
+                    }
+                }
+            }
+            else if (chunk > kAlignedWriteChunkSize)
+            {
+                chunk = kAlignedWriteChunkSize;
+            }
+            else if (chunk > 512u && chunk < remaining)
+            {
+                chunk &= ~uint32_t(511u);
+            }
+
+            int32_t written =
+              fileSystem->writeFile(activeBuf + batchWriteOffset, chunk, transferFile2);
+            if (written != (int32_t)chunk)
+            {
+                transferStep = 0;
+                fileSystem->closeFile(transferFile, false);
+                fileSystem->closeFile(transferFile2, false);
+                return fileTransferError;
+            }
+            batchWriteOffset += chunk;
+            transferBytesComplited += chunk;
+        }
+
+        if (batchWriteOffset < batchFilled)
+        {
+            return fileTransferInProgress;
+        }
+
+        if (transferStep == 2 && sampleImportData->destChannelCount == 2)
+        {
+            batchWriteOffset = 0;
+            if (!fileSystem->seekFile(
+                  destDataOffset + targetChannelBytes + channelBytesFlushed, transferFile2))
+            {
+                transferStep = 0;
+                fileSystem->closeFile(transferFile, false);
+                fileSystem->closeFile(transferFile2, false);
+                return fileTransferError;
+            }
+            transferStep = 3;
+            return fileTransferInProgress;
+        }
+
+        channelBytesFlushed += batchFilled;
+        batchFilled = 0;
+        batchWriteOffset = 0;
+
+        if (channelBytesFlushed < targetChannelBytes)
+        {
+            uint32_t filePosL = destDataOffset + channelBytesFlushed;
+            batchBufL = batchBufLBase + (filePosL & 3u);
+            if (sampleImportData->destChannelCount == 2)
+            {
+                uint32_t filePosR = destDataOffset + targetChannelBytes + channelBytesFlushed;
+                batchBufR = batchBufRBase + (filePosR & 3u);
+            }
+            transferStep = 1;
+            return fileTransferInProgress;
+        }
+
+        transferStep = 4;
+    }
+
+    if (transferStep == 4)
+    {
+        uint32_t finalFileSize =
+          destDataOffset + targetChannelBytes * sampleImportData->destChannelCount;
+        fileSystem->seekFile(finalFileSize, transferFile2);
+        fileSystem->endFile(transferFile2);
+        transferStep = 0;
+        fileSystem->closeFile(transferFile, false);
+        fileSystem->closeFile(transferFile2, false);
+        return fileTransferEnd;
+    }
+
+    transferStep = 0;
+    fileSystem->closeFile(transferFile, false);
+    fileSystem->closeFile(transferFile2, false);
+    return fileTransferError;
+}
+
+uint8_t cFileTransfer::copyRawDataBetweenFiles(const char* srcFile,
+                                               uint32_t srcOffset,
+                                               const char* destFile,
+                                               uint32_t destOffset,
+                                               uint32_t sizeBytes)
+{
+    if (transferStep == 0)
+    {
+        if (!fileSystem->exists(srcFile))
+        {
+            return fileTransferFileNoExist;
+        }
+        if (!fileSystem->exists(destFile))
+        {
+            return fileTransferFileNoValid;
+        }
+
+        auto [isOpen, srcHandle] =
+          fileSystem->openFile(srcFile, FileSystem::FileOpenMode::kRead, &transferFile);
+        if (isOpen)
+        {
+            auto [isDestOpen, dstHandle] =
+              fileSystem->openFile(destFile, FileSystem::FileOpenMode::kWriteOpen, &transferFile2);
+            if (!isDestOpen)
+            {
+                fileSystem->closeFile(transferFile, false);
+                transferStep = 0;
+                return fileTransferError;
+            }
+
+            if (!fileSystem->seekFile(srcOffset, transferFile) ||
+                !fileSystem->seekFile(destOffset, transferFile2))
+            {
+                fileSystem->closeFile(transferFile, false);
+                fileSystem->closeFile(transferFile2, false);
+                transferStep = 0;
+                return fileTransferError;
+            }
+
+            sourceMemTotal = sizeBytes;
+            sourceMemComplited = 0;
+            batchFilled = 0;
+            batchWriteOffset = 0;
+            channelBytesFlushed = 0;
+            destDataOffset = destOffset;
+            findFreeSampleRamScratchStereo(1, batchBufLBase, batchBufRBase, batchCapacity);
+            batchBufL = batchBufLBase + (destDataOffset & 3u);
+            memStep = READ_WRITE_BUFOR_SIZE;
+            transferStep = 1;
+        }
+    }
+
+    if (transferStep == 1)
+    {
+        uint32_t readSize = (sourceMemTotal - sourceMemComplited < memStep)
+                              ? (sourceMemTotal - sourceMemComplited)
+                              : memStep;
+        if (batchFilled + readSize > batchCapacity)
+        {
+            readSize = batchCapacity - batchFilled;
+        }
+        int32_t bytesRead =
+          (readSize > 0)
+            ? fileSystem->readFile(batchBufL + batchFilled, readSize, transferFile)
+            : 0;
+
+        if (bytesRead < 0)
+        {
+            transferStep = 0;
+            fileSystem->closeFile(transferFile, false);
+            fileSystem->closeFile(transferFile2, false);
+            return fileTransferError;
+        }
+
+        if (bytesRead > 0)
+        {
+            batchFilled += (uint32_t)bytesRead;
+            sourceMemComplited += (uint32_t)bytesRead;
+            transferBytesComplited += (uint32_t)bytesRead;
+        }
+
+        bool eofReached = (bytesRead == 0 || sourceMemComplited >= sourceMemTotal);
+        if (batchFilled + READ_WRITE_BUFOR_SIZE > batchCapacity || eofReached)
+        {
+            if (batchFilled > 0)
+            {
+                batchWriteOffset = 0;
+                transferStep = 2;
+                return fileTransferInProgress;
+            }
+            transferStep = 3;
+        }
+        else
+        {
+            return fileTransferInProgress;
+        }
+    }
+
+    if (transferStep == 2)
+    {
+        uint32_t remaining = batchFilled - batchWriteOffset;
+        if (remaining > 0)
+        {
+            uint32_t curFilePos = destDataOffset + channelBytesFlushed + batchWriteOffset;
+            uint32_t chunk = remaining;
+            if (batchWriteOffset == 0 && (curFilePos & 511u) != 0)
+            {
+                uint32_t headBytes = 512u - (curFilePos & 511u);
+                if (chunk > headBytes)
+                {
+                    int32_t wHead =
+                      fileSystem->writeFile(batchBufL, headBytes, transferFile2);
+                    if (wHead != (int32_t)headBytes)
+                    {
+                        transferStep = 0;
+                        fileSystem->closeFile(transferFile, false);
+                        fileSystem->closeFile(transferFile2, false);
+                        return fileTransferError;
+                    }
+                    batchWriteOffset += headBytes;
+                    remaining -= headBytes;
+                    chunk = (remaining > kAlignedWriteChunkSize)
+                              ? kAlignedWriteChunkSize
+                              : remaining;
+                }
+            }
+            else if (chunk > kAlignedWriteChunkSize)
+            {
+                chunk = kAlignedWriteChunkSize;
+            }
+
+            int32_t written =
+              fileSystem->writeFile(batchBufL + batchWriteOffset, chunk, transferFile2);
+            if (written != (int32_t)chunk)
+            {
+                transferStep = 0;
+                fileSystem->closeFile(transferFile, false);
+                fileSystem->closeFile(transferFile2, false);
+                return fileTransferError;
+            }
+            batchWriteOffset += chunk;
+        }
+
+        if (batchWriteOffset < batchFilled)
+        {
+            return fileTransferInProgress;
+        }
+
+        channelBytesFlushed += batchFilled;
+        batchFilled = 0;
+        batchWriteOffset = 0;
+
+        if (sourceMemComplited < sourceMemTotal)
+        {
+            uint32_t filePosL = destDataOffset + channelBytesFlushed;
+            batchBufL = batchBufLBase + (filePosL & 3u);
+            transferStep = 1;
+            return fileTransferInProgress;
+        }
+        transferStep = 3;
+    }
+
+    if (transferStep == 3)
+    {
+        transferStep = 0;
+        fileSystem->endFile(transferFile2);
+        fileSystem->closeFile(transferFile, false);
+        fileSystem->closeFile(transferFile2, false);
+        return fileTransferEnd;
+    }
+
+    transferStep = 0;
+    fileSystem->closeFile(transferFile, false);
+    fileSystem->closeFile(transferFile2, false);
     return fileTransferError;
 }
