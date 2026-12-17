@@ -173,7 +173,7 @@ if(POLYBRIK_T32)
         "${TCE_ROOT}/synth-plugin-sdk/include" "${POLYUTIL_DIR}/include" "${POLYUTIL_DIR}/3rdparty"
         "${POLYUTIL_DIR}/3rdparty/nanopb")
     target_compile_definitions(PolySynth PRIVATE PLATFORM_SDL PRODUCT_TRACKER_PLUS "FMT_STATIC_THOUSANDS_SEPARATOR=','")
-    target_compile_options(PolySynth PRIVATE -O2 -ffunction-sections -fdata-sections -fno-common
+    target_compile_options(PolySynth PRIVATE -O3 -DNDEBUG -ffunction-sections -fdata-sections -fno-common
         -fsingle-precision-constant -ffast-math
         "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstdint>"
         $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions> $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
@@ -199,7 +199,7 @@ add_executable(tracker-sdl ${SDL_PLATFORM_SOURCES})
 target_include_directories(tracker-sdl BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/config")
 # Platform-internal includes: "eve/Canvas.h", "io/IDisplayOut.h", "third_party/stb_image.h".
 target_include_directories(tracker-sdl PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_definitions(tracker-sdl PRIVATE GIT_HASH="${TRACKER_SDL_GIT_HASH}")
+target_compile_definitions(tracker-sdl PRIVATE GIT_HASH="${TRACKER_SDL_GIT_HASH}" _FILE_OFFSET_BITS=64)
 # -fno-rtti is required: core is built without RTTI, so its interface typeinfo does not exist.
 target_compile_options(tracker-sdl PRIVATE
     ${TCE_COMMON_FLAGS} -fno-rtti -fno-exceptions -Werror=return-type)

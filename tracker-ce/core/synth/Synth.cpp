@@ -36,7 +36,13 @@
 #include <cstring>
 #include <numeric>
 
+#ifdef PLATFORM_SDL
+#include <sys/mman.h>
+// .psyn code runs from this pool, so it has whole pages of its own that can be made executable.
+alignas(4096) static uint8_t s_psynRamPool[(PSYN_RAM_POOL_SIZE + 4095) / 4096 * 4096];
+#else
 __NOINIT(EXTERNAL_RAM) alignas(32) static uint8_t s_psynRamPool[PSYN_RAM_POOL_SIZE];
+#endif
 static std::size_t s_psynRamPoolOffset = 0;
 
 namespace
@@ -128,6 +134,9 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
 {
     platformPtr = platform;
     s_psynRamPoolOffset = 0;
+#ifdef PLATFORM_SDL
+    mprotect(s_psynRamPool, sizeof(s_psynRamPool), PROT_READ | PROT_WRITE | PROT_EXEC);
+#endif
     synth = polysynth::Synth::createSynth(
       [](size_t size) -> void*
       {
