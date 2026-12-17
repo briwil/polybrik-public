@@ -1,8 +1,9 @@
 /*
- * Console Drums: the kick and snare, as a .psyn synth plugin. GPL-3.0, like the engine it links with.
+ * Console Drums: the kick, snare and hi-hat, as a .psyn synth plugin. GPL-3.0, like the engine it links with.
  * The sound engine comes from briwil/console-mpc (console/pi-app/drums); see README.md.
- * A D (any octave) plays the snare; every other note plays the kick (drum voice 0).
- * The engine keeps its voices in globals, so there is one plugin voice, holding both drums.
+ * In any octave, D plays the snare, F# the closed hi-hat and A# the open one; every other note plays
+ * the kick (drum voice 0). The hi-hats share one engine voice, so a closed hit cuts off an open one.
+ * The engine keeps its voices in globals, so there is one plugin voice, holding all the drums.
  */
 #include <psyn/psyn_plugin.h>
 #include "console_drums.c"
@@ -21,14 +22,21 @@ static const struct { const char *name; uint8_t id; } KNOBS[] = {
 	{"Wave", 4},        {"Noise Freq", 27}, {"Noise Mix", 28},  {"Noise Decay", NOISE_DECAY},
 	{"Click Volume", 200},{"Click Type", 206},{"Cutoff", 40},   {"Resonance", 46},
 	{"Drive", 105},
+	/* hi-hat */
+	{"Tune", 18},       {"Attack", 59},     {"Closed Decay", 60},{"Open Decay", 61},
+	{"Slope", 67},      {"Volume", 93},     {"Wave", 7},        {"Mod 1 Wave", 25},
+	{"Mod 2 Wave", 26}, {"Mod 1 Freq", 33}, {"Mod 2 Freq", 34}, {"Mod 1 Amount", 35},
+	{"Mod 2 Amount", 36},{"Click Volume", 202},{"Click Type", 208},{"Cutoff", 42},
+	{"Resonance", 48},  {"Drive", 107},
 };
 #define KICK_KNOBS 16
+#define SNARE_KNOBS 17
 #define KNOB_COUNT ((int)(sizeof(KNOBS) / sizeof(KNOBS[0])))
 
 typedef struct {
 	const void *patch;
 	int sent[KNOB_COUNT];
-	int note, velocity, on, snare_on, quiet, snare_quiet;
+	int note, velocity, on, snare_on, hat_on, quiet, snare_quiet, hat_quiet;
 } Kick;
 
 static int engine_ready;
@@ -50,13 +58,16 @@ static void create_metadata(const void *patch, void *mb)
 	for (int i = 0; i < KNOB_COUNT; i++) {
 		int v = drums_get_param(KNOBS[i].id);
 		PsynParamDesc d = {KNOBS[i].name, (float)v, 0.0f, 127.0f, 1, 0, 0, 0, 0xFF, 0, 0};
-		if (KNOBS[i].id == 1 || KNOBS[i].id == 4) d.max_value = 5.0f;    /* basic waveforms */
-		if (KNOBS[i].id == 203 || KNOBS[i].id == 206) d.max_value = 13.0f; /* built-in clicks */
+		if (KNOBS[i].id == 1 || KNOBS[i].id == 4 || KNOBS[i].id == 7 || KNOBS[i].id == 25 ||
+		    KNOBS[i].id == 26) d.max_value = 5.0f;    /* basic waveforms */
+		if (KNOBS[i].id == 203 || KNOBS[i].id == 206 || KNOBS[i].id == 208) d.max_value = 13.0f; /* built-in clicks */
 		g_host->meta_set_param(mb, i, &d);
 		elems[i] = (PsynLayoutElement){1, 0, (int16_t)i};
 	}
 	g_host->meta_add_flat_section(mb, "Kick", "Kick", elems, KICK_KNOBS);
-	g_host->meta_add_flat_section(mb, "Snare", "Snare", elems + KICK_KNOBS, KNOB_COUNT - KICK_KNOBS);
+	g_host->meta_add_flat_section(mb, "Snare", "Snare", elems + KICK_KNOBS, SNARE_KNOBS);
+	g_host->meta_add_flat_section(mb, "Hihat", "Hihat", elems + KICK_KNOBS + SNARE_KNOBS,
+	                              KNOB_COUNT - KICK_KNOBS - SNARE_KNOBS);
 }
 
 static int format_param(const void *patch, int id, float value, char *out, int len)
@@ -109,7 +120,12 @@ static void on_midi(void *voice, const PsynVoiceContext *ctx, const PsynMidiEven
 	sync_knobs(k);
 	k->note = e->data1;
 	k->velocity = e->data2;
-	if (e->data1 % 12 == 2) {               /* D */
+	const int pc = e->data1 % 12;
+	if (pc == 6 || pc == 10) {              /* F# closed, A# open */
+		k->hat_on = 1;
+		k->hat_quiet = 0;
+		HiHat_trigger((uint8_t)e->data2, pc == 10, 60);
+	} else if (pc == 2) {                   /* D */
 		k->snare_on = 1;
 		k->snare_quiet = 0;
 		Snare_trigger((uint8_t)e->data2, 60); /* 60: the kit's own pitch */
@@ -143,7 +159,7 @@ static void render(void *voice, const PsynVoiceContext *ctx, float *l, float *r,
 	/* PolyBrik does not clear the buffer before a synth renders, so start it from silence */
 	memset(l, 0, g_host->block_size * sizeof(float));
 	memset(r, 0, g_host->block_size * sizeof(float));
-	if (!k->on && !k->snare_on) return;
+	if (!k->on && !k->snare_on && !k->hat_on) return;
 	console_bpm = (uint16_t)ctx->tempo;
 	sync_knobs(k);
 	for (uint32_t done = 0; done + BLOCK <= g_host->block_size; done += BLOCK) {
@@ -163,19 +179,26 @@ static void render(void *voice, const PsynVoiceContext *ctx, float *l, float *r,
 			Snare_calcSyncBlock(blockBuf[3], BLOCK);
 			k->snare_on = mix_block(l + done, r + done, blockBuf[3], &k->snare_quiet);
 		}
+		if (k->hat_on) {
+			lfo_dispatchNextValue(&hatVoice.lfo);
+			SVF_recalcFreq(&hatVoice.filter);
+			HiHat_calcAsync();
+			HiHat_calcSyncBlock(blockBuf[5], BLOCK);
+			k->hat_on = mix_block(l + done, r + done, blockBuf[5], &k->hat_quiet);
+		}
 		systick_ticks += 1;
 	}
 }
 
 static void post(void *v, const PsynVoiceContext *c, float *l, float *r) { (void)v; (void)c; (void)l; (void)r; }
 static void graph(void *v, float *p, int n) { (void)v; for (int i = 0; i < n; i++) p[i] = 0.0f; }
-static bool is_active(void *v) { Kick *k = v; return k->on || k->snare_on; }
-static bool handles_note(void *v, uint8_t n) { Kick *k = v; return (k->on || k->snare_on) && k->note == n; }
+static bool is_active(void *v) { Kick *k = v; return k->on || k->snare_on || k->hat_on; }
+static bool handles_note(void *v, uint8_t n) { Kick *k = v; return is_active(v) && k->note == n; }
 static bool handles_any(void *v) { return is_active(v); }
 static int last_note(void *v) { return ((Kick *)v)->note; }
-static bool velocity(void *v, float *out) { Kick *k = v; if (!k->on && !k->snare_on) return false; *out = k->velocity / 127.0f; return true; }
+static bool velocity(void *v, float *out) { Kick *k = v; if (!is_active(v)) return false; *out = k->velocity / 127.0f; return true; }
 static void clear_notes(void *v) { (void)v; }
-static void reset(void *v) { Kick *k = v; k->on = k->snare_on = 0; }
+static void reset(void *v) { Kick *k = v; k->on = k->snare_on = k->hat_on = 0; }
 
 static const PsynPluginApi API = {
 	create_metadata, format_param, create_voice, destroy_voice, set_patch, on_midi, on_param, render,
