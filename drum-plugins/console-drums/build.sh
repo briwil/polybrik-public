@@ -7,7 +7,7 @@ S=lxr/Src/Soundengine
 mkdir -p build
 arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16 -mfp16-format=ieee \
     -mword-relocations -O3 -ffast-math -fsingle-precision-constant -ffunction-sections -fdata-sections \
-    -fno-common -ffreestanding -fno-builtin -w \
+    -fno-common -ffreestanding -fno-builtin -Dfmaf=__builtin_fmaf -w \
     -I shim -I lxr/Inc -I lxr/Inc/Soundengine -I lxr/Inc/Soundengine/DSPAudio -I $SDK/include \
     $(ls $S/DSPAudio/*.c $S/DSPAudio/FX/*.c $S/DSPAudio/FX/VerbTools/*.c) $S/FxBus.c \
     $S/MIDI/MidiParser.c $S/MIDI/ParameterArray.c $S/MIDI/MidiVoiceControl.c lxr/Src/Preset/initKit.c \

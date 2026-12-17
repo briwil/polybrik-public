@@ -162,8 +162,9 @@ static inline void bufferTool_addGainInterpolated(int16_t* buf, const float gain
 	uint8_t i;
 	for(i=0;i<size;i++)
 	{
-		const double frac = i/(size-1.f);
-		const double currentGain = lastGain + frac*(gain - lastGain);
+		/* Console change: single precision (the chip's FPU has no double) */
+		const float frac = i/(size-1.f);
+		const float currentGain = lastGain + frac*(gain - lastGain);
 		buf[i] = buf[i] * currentGain;
 	}
 #endif
